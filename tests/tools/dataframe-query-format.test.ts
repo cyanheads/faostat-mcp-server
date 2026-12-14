@@ -8,7 +8,7 @@
  *
  * The contract these lock: what a renderer displays in a cell equals the value
  * the tool returned, and one result row renders as exactly one table row with
- * exactly `columns.length` cells. Both consumption paths are covered —
+ * one cell per projected or additional row key. Both consumption paths are covered —
  * `structuredContent` (the handler's `rows`, which must stay raw and unescaped)
  * and `content[]` (`format()`, which must escape).
  * @module tests/tools/dataframe-query-format
@@ -92,6 +92,29 @@ describe('faostat_dataframe_query markdown cell escaping', () => {
     const text = render(['a', 'b', 'c'], [{ a: null, b: 1234, c: undefined }]);
     const cells = splitRow(dataRows(text)[0] ?? '');
     expect(cells).toEqual(['', '1234', '']);
+  });
+
+  it('keeps projection order and appends row-only keys in first-seen order', () => {
+    const text = render(
+      ['name', '1'],
+      [
+        { '1': 3, name: 'first', 'a|b': 'x|y' },
+        { name: 'second', '1': null, constructor: 'own', 'a|b': 'z' },
+      ],
+    );
+    const table = text.split('\n').filter((line) => line.startsWith('|'));
+    expect(splitRow(table[0] ?? '').map(renderCell)).toEqual(['name', '1', 'a|b', 'constructor']);
+    expect(dataRows(text).map((line) => splitRow(line).map(renderCell))).toEqual([
+      ['first', '3', 'x|y', ''],
+      ['second', '', 'z', 'own'],
+    ]);
+  });
+
+  it('retains projected names even when no rows match', () => {
+    const text = render(['area', 'flag'], []);
+    expect(text).toContain('| area | flag |');
+    expect(text).toContain('_No rows._');
+    expect(dataRows(text)).toEqual([]);
   });
 
   it('escapes a column alias so the header row keeps its column count', () => {

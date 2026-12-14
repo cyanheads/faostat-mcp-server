@@ -178,16 +178,26 @@ export function dataframeQueryRegistration(rowLimitCap: number) {
         ? `**${result.row_count} rows** (truncated — capped at row_limit, more rows exist)`
         : `**${result.row_count} rows**`;
       const lines: string[] = [`${header}\n`];
-      if (result.rows.length === 0) {
-        lines.push('_No rows._');
-        return [{ type: 'text', text: lines.join('\n') }];
+      // Numeric SQL aliases can enumerate out of order. Keep the projection intact,
+      // then include any additional keys carried by the open row records.
+      const columns = [...result.columns];
+      const seen = new Set(columns);
+      for (const row of result.rows) {
+        for (const key of Object.keys(row)) {
+          if (seen.has(key)) continue;
+          seen.add(key);
+          columns.push(key);
+        }
       }
       // Column names are the caller's SQL projection — a quoted alias can carry a pipe
       // or a backslash just as a value can, so the header row is escaped the same way.
-      lines.push(`| ${result.columns.map(markdownCell).join(' | ')} |`);
-      lines.push(`| ${result.columns.map(() => '---').join(' | ')} |`);
+      if (columns.length > 0) {
+        lines.push(`| ${columns.map(markdownCell).join(' | ')} |`);
+        lines.push(`| ${columns.map(() => '---').join(' | ')} |`);
+      }
+      if (result.rows.length === 0) lines.push('\n_No rows._');
       for (const row of result.rows) {
-        const cells = result.columns.map((c) => markdownCell(row[c]));
+        const cells = columns.map((c) => (Object.hasOwn(row, c) ? markdownCell(row[c]) : ''));
         lines.push(`| ${cells.join(' | ')} |`);
       }
       // Whether raising row_limit would help depends on the limit served, which the
