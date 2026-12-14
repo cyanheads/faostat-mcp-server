@@ -10,12 +10,12 @@
  * Closing that band by returning the whole buffered set then left `limit`
  * unenforced for those same mid-size results (#14). The contract both issues
  * settle on: the inline page never exceeds `limit`, and a match that outgrows the
- * page is staged in full to a canvas table — so capping the page never costs
+ * page is staged up to the 50,000-row cap, with paging beyond it to preserve
  * reachability.
  *
  * These tests run a real domain sync into a temp SQLite mirror and a real DuckDB
  * canvas, then assert the inline page honors `limit`, every matched row is
- * reachable (inline when it fits, on the staged table otherwise), the notice is
+ * reachable (inline, on the staged table, or by paging), the notice is
  * truthful (no false "enable DataCanvas" advice), and the char-budget spill path
  * still works for genuinely large results. The one path where no table can hold
  * the remainder — a canvas op that fails outright — is covered too: it must
@@ -682,13 +682,19 @@ describe('faostat_query_observations spillover dead band', () => {
 });
 
 describe('faostat_query_observations canvas pointers in the definition (#23)', () => {
+  it('distinguishes staging from completeness before the first query', () => {
+    expect(queryObservationsTool.description).toMatch(/50,?000/);
+    expect(queryObservationsTool.input.shape.limit.description).toMatch(/50,?000/);
+    expect(queryObservationsTool.output.shape.spilled.description).toContain('truncated');
+  });
+
   it('names both dataframe tools, describe first, wherever a canvas handle is described', () => {
     const shape = queryObservationsTool.output.shape;
     for (const field of [shape.canvas_id, shape.table_name]) {
       expect(field.description).toMatch(/faostat_dataframe_describe[\s\S]*faostat_dataframe_query/);
     }
     expect(queryObservationsTool.description).toMatch(
-      /stages the whole match to a DataCanvas table[^.]*faostat_dataframe_describe[^.]*faostat_dataframe_query/,
+      /stages up to 50,?000 matching rows in a DataCanvas table[^.]*faostat_dataframe_describe[^.]*faostat_dataframe_query/,
     );
   });
 

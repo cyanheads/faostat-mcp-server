@@ -12,7 +12,9 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { getServerConfig } from '@/config/server-config.js';
 import { countInput } from '@/mcp-server/tools/count-input.js';
+import { indexedRelease } from '@/mcp-server/tools/indexed-release.js';
 import { getFaostatMirror } from '@/services/faostat-mirror/index.js';
+import { dateUpdateStamp } from '@/services/faostat-mirror/ingester.js';
 import {
   fetchManifest,
   parseFileRows,
@@ -32,7 +34,7 @@ const LIMIT = countInput({
 export const listDomainsTool = tool('faostat_list_domains', {
   title: 'faostat-mcp-server: list domains',
   description:
-    'Discover FAOSTAT statistical domains (production, trade, food balances, food security, land use, agri-emissions, prices, value) with their codes, descriptions, last-update date, upstream row count, and local index status. Every query keys on a domain code from here. The `indexed` flag tells you which domains are queryable right now; un-indexed domains exist in the catalog but must be added to FAOSTAT_DOMAINS and re-synced before faostat_query_observations can read them. The catalog runs to ~69 domains with long descriptions, so responses are paged: narrow with `topic` / `indexed_only`, pass `code` to fetch one domain outright, or page with `offset` + `limit` — when the response reports `truncated`, pass the returned `nextOffset` to fetch the rest.',
+    'Discover FAOSTAT statistical domains (production, trade, food balances, food security, land use, agri-emissions, prices, value) with their codes, descriptions, last-update date, upstream row count, and local index status. Every query keys on a domain code from here. `indexed` marks domains selected in FAOSTAT_DOMAINS. Add unselected domains to FAOSTAT_DOMAINS and re-sync before querying them with faostat_query_observations. Check `index_ready` before querying and `indexed_release` for the stored FAO release checkpoint. A `stale` flag means the manifest lists a newer release. The catalog covers ~69 domains with long descriptions, so responses are paged. Narrow with `topic` or `indexed_only`, pass `code` to fetch one domain, or page with `offset` and `limit`. When `truncated` is true, pass the returned `nextOffset` as `offset`.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 
   enrichment: {
@@ -54,7 +56,7 @@ export const listDomainsTool = tool('faostat_list_domains', {
       .describe(
         'Offset to pass on the next call to fetch the following page. Present only when truncated is true; absent on the last page and for exact-code lookups.',
       ),
-    indexedCount: z.number().describe('Domains currently indexed in the local mirror.'),
+    indexedCount: z.number().describe('Number of domains selected in FAOSTAT_DOMAINS.'),
     ...LIMIT.enrichment,
     notice: z
       .string()
@@ -80,7 +82,9 @@ export const listDomainsTool = tool('faostat_list_domains', {
     indexed_only: z
       .boolean()
       .default(false)
-      .describe('When true, return only domains indexed in the local mirror (queryable now).'),
+      .describe(
+        'When true, return only domains selected in FAOSTAT_DOMAINS, including those still indexing.',
+      ),
     limit: LIMIT.schema,
     offset: z
       .number()
@@ -132,6 +136,18 @@ export const listDomainsTool = tool('faostat_list_domains', {
               .string()
               .optional()
               .describe('ISO 8601 timestamp of the last completed local sync (when synced).'),
+            indexed_release: z
+              .string()
+              .optional()
+              .describe(
+                'Stored FAO DateUpdate checkpoint for the ready domain. Individual rows can come from other releases.',
+              ),
+            stale: z
+              .literal(true)
+              .optional()
+              .describe(
+                'Present only when the manifest last_update is newer than the stored release checkpoint.',
+              ),
           })
           .describe('One FAOSTAT domain with catalog metadata and local mirror status.'),
       )
@@ -172,6 +188,8 @@ export const listDomainsTool = tool('faostat_list_domains', {
         const code = d.DatasetCode.toUpperCase();
         const indexed = selected.has(code);
         const status = indexed ? await mirror.status(code) : undefined;
+        const release = indexedRelease(status);
+        const upstream = release && dateUpdateStamp(d.DateUpdate);
         const upstreamRows = parseFileRows(d.FileRows);
         const sizeBytes = parseFileSizeBytes(d.FileSize);
         return {
@@ -186,6 +204,10 @@ export const listDomainsTool = tool('faostat_list_domains', {
           index_ready: status?.ready ?? false,
           ...(status?.total !== undefined ? { indexed_row_count: status.total } : {}),
           ...(status?.completedAt ? { indexed_last_sync: status.completedAt } : {}),
+          ...(release ? { indexed_release: release.date } : {}),
+          ...(release && upstream !== undefined && upstream > release.stamp
+            ? { stale: true as const }
+            : {}),
         };
       }),
     );
@@ -258,6 +280,10 @@ export const listDomainsTool = tool('faostat_list_domains', {
       } else if (!d.indexed) {
         lines.push('- Add to FAOSTAT_DOMAINS and re-sync to query this domain.');
       }
+      if (d.indexed_release)
+        lines.push(
+          `- Release checkpoint: ${d.indexed_release}${d.stale ? ' (stale — newer manifest date)' : ''}`,
+        );
       lines.push('');
     }
     return [{ type: 'text', text: lines.join('\n').trimEnd() }];

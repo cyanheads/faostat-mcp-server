@@ -20,6 +20,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { internalError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { countInput } from '@/mcp-server/tools/count-input.js';
+import { indexedRelease } from '@/mcp-server/tools/indexed-release.js';
 import { markdownCell } from '@/mcp-server/tools/markdown-cell.js';
 import {
   canvasEnabled,
@@ -314,6 +315,18 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
   }),
 
   output: z.object({
+    indexed_release: z
+      .object({
+        QCL: z.string().optional().describe('Production domain release checkpoint.'),
+        TCL: z
+          .string()
+          .optional()
+          .describe('Trade domain release checkpoint when consulted, even with no trade matches.'),
+      })
+      .optional()
+      .describe(
+        'Stored FAO DateUpdate checkpoints by domain. Individual rows can come from other releases.',
+      ),
     item_query: z
       .string()
       .describe('Supplied query echoed back, or the canonical selected label for code-only calls.'),
@@ -440,7 +453,8 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
         'The production domain (QCL) is not in the local mirror selection.',
       );
     }
-    if (!(await mirror.ready(QCL))) {
+    const production = await mirror.status(QCL);
+    if (!production?.ready) {
       throw ctx.fail(
         'index_not_ready',
         'The production (QCL) mirror has not completed its initial sync.',
@@ -571,9 +585,10 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
     let tradeStatus: TradeStatus;
     let tclElements: { element: string | null; element_code: number }[] = [];
     let tradeItem: { code: number; name: string } | undefined;
-    if (!mirror.isSelected(TCL)) {
+    const trade = await mirror.status(TCL);
+    if (!trade) {
       tradeStatus = 'not_selected';
-    } else if (!(await mirror.ready(TCL))) {
+    } else if (!trade.ready) {
       tradeStatus = 'indexing';
     } else {
       tradeStatus = 'available';
@@ -904,7 +919,12 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
     }
     ctx.enrich.notice(noticeParts.join(' '));
 
+    const qcl = indexedRelease(production);
+    const tcl = indexedRelease(trade);
     return {
+      ...(qcl || tcl
+        ? { indexed_release: { ...(qcl && { QCL: qcl.date }), ...(tcl && { TCL: tcl.date }) } }
+        : {}),
       item_query: itemQuery,
       resolved_items: [{ code: selected.code, name: selected.name }],
       ...(tradeItem ? { trade_item: tradeItem } : {}),
@@ -929,6 +949,12 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
       ? quoteSearchText(result.item_query)
       : result.item_query;
     const lines: string[] = [`## Commodity profile: ${shownQuery}\n`];
+    if (result.indexed_release) {
+      const checkpoints = Object.entries(result.indexed_release).map(
+        ([code, date]) => `${code} ${date}`,
+      );
+      lines.push(`Release checkpoints: ${checkpoints.join(', ')}\n`);
+    }
     lines.push(
       `Resolved to: ${result.resolved_items.map((i) => `${i.name} (${i.code})`).join(', ')}\n`,
     );

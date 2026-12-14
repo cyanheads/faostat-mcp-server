@@ -6,7 +6,7 @@
  * members. Returns one page of up to `limit` rows from an `offset` of at most
  * {@link OFFSET_CAP}, with `nextOffset` while rows remain and the next page starts
  * within that bound; with DataCanvas on, a first page whose match exceeds `limit`
- * also stages the whole match to a canvas table for SQL through
+ * also stages up to {@link STAGE_MAX_ROWS} rows for SQL through
  * faostat_dataframe_query.
  * @module mcp-server/tools/definitions/query-observations
  */
@@ -15,6 +15,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { internalError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { countInput } from '@/mcp-server/tools/count-input.js';
+import { indexedRelease } from '@/mcp-server/tools/indexed-release.js';
 import { markdownCell } from '@/mcp-server/tools/markdown-cell.js';
 import {
   canvasEnabled,
@@ -47,7 +48,7 @@ const LIMIT = countInput({
   default: 200,
   cap: 1000,
   description: (cap) =>
-    `Observations per page, at most ${cap} per call. Rows past the page are never dropped silently: nextOffset continues from them, and with DataCanvas on a first page (offset 0) whose match exceeds limit also stages the whole match to a canvas table (canvas_id + table_name).`,
+    `Observations per page, at most ${cap} per call. Follow nextOffset up to offset ${OFFSET_CAP}, then partition larger matches. With DataCanvas on, a first page (offset 0) whose match exceeds limit also stages up to ${STAGE_MAX_ROWS} matching rows (canvas_id + table_name).`,
 });
 
 /** Build the agent-facing observation row from a mirror row (strips internal fields). */
@@ -91,7 +92,7 @@ function toObservation({
 
 export const queryObservationsTool = tool('faostat_query_observations', {
   title: 'faostat-mcp-server: query observations',
-  description: `Query a FAOSTAT domain's data cube by area(s), item(s), element(s), sources, and year range, returning values with units and data-quality flags. Resolve numeric codes or exact alphanumeric item identities with faostat_resolve_codes; element resolution accepts item selectors and returns units. Empty queries with explicit items and elements list available elements for those items across the domain, without establishing area/year/source coverage. Aggregate regions are excluded by default; include_aggregates=true returns roll-ups, and explicit area_codes are honored verbatim. Item groups can overlap their members even with matching units; they remain included, and kind=null does not establish safe-to-sum. Keep source methodologies separate. Returns up to limit rows from offset, in year order; pass nextOffset back as offset for the next page, up to offset ${OFFSET_CAP}, and partition a larger match by year or codes. With DataCanvas on, a first page (offset 0) whose match exceeds limit also stages the whole match to a DataCanvas table (canvas_id + table_name); call faostat_dataframe_describe for its columns, then faostat_dataframe_query for SQL over every row. Honor every row's flag: commonly A=Official, B=time-series break, E=Estimated, I=Imputed, M=Missing, T=Unofficial, X=international organization; unrecognized flags never establish official status.`,
+  description: `Query a FAOSTAT domain's data cube by area(s), item(s), element(s), sources, and year range, returning values with units and data-quality flags. Resolve numeric codes or exact alphanumeric item identities with faostat_resolve_codes; element resolution accepts item selectors and returns units. Empty queries with explicit items and elements list available elements for those items across the domain, without establishing area/year/source coverage. Aggregate regions are excluded by default; include_aggregates=true returns roll-ups, and explicit area_codes are honored verbatim. Item groups can overlap their members even with matching units; they remain included, and kind=null does not establish safe-to-sum. Keep source methodologies separate. Returns up to limit rows from offset, in year order; pass nextOffset back as offset for the next page, up to offset ${OFFSET_CAP}, and partition a larger match by year or codes. With DataCanvas on, a first page (offset 0) whose match exceeds limit stages up to ${STAGE_MAX_ROWS} matching rows in a DataCanvas table (canvas_id + table_name) — call faostat_dataframe_describe for its columns, then faostat_dataframe_query for SQL over the staged rows. When truncated, the table holds only the first ${STAGE_MAX_ROWS} rows. Honor every row's flag: commonly A=Official, B=time-series break, E=Estimated, I=Imputed, M=Missing, T=Unofficial, X=international organization; unrecognized flags never establish official status.`,
   annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
 
   enrichment: {
@@ -244,6 +245,12 @@ export const queryObservationsTool = tool('faostat_query_observations', {
 
   output: z.object({
     domain: z.string().describe('The domain code echoed back.'),
+    indexed_release: z
+      .string()
+      .optional()
+      .describe(
+        'Stored FAO DateUpdate checkpoint for the ready domain. Individual rows can come from other releases.',
+      ),
     available_elements: z
       .array(
         z
@@ -316,7 +323,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
     spilled: z
       .boolean()
       .describe(
-        'True when the whole match was staged on a DataCanvas table — only on a first page (offset 0) whose match exceeds limit, with DataCanvas on.',
+        'True when DataCanvas staged a table on the first page (offset 0) because the match exceeded limit. The table covers the whole match only when truncated is false.',
       ),
     truncated: z
       .boolean()
@@ -359,7 +366,8 @@ export const queryObservationsTool = tool('faostat_query_observations', {
         `Domain "${code}" is not in the local mirror selection.`,
       );
     }
-    if (!(await mirror.ready(code))) {
+    const status = await mirror.status(code);
+    if (!status?.ready) {
       throw ctx.fail(
         'index_not_ready',
         `The ${code} mirror requires a completed sync before it can be queried.`,
@@ -379,6 +387,8 @@ export const queryObservationsTool = tool('faostat_query_observations', {
       );
     }
 
+    const release = indexedRelease(status);
+    const domain = { domain: code, ...(release ? { indexed_release: release.date } : {}) };
     const limit = LIMIT.clamp(ctx, input.limit);
     /** Write the call's one notice (`ctx.enrich.notice` keeps the last write), a clamped limit first. */
     const notify = (guidance?: string) => {
@@ -399,7 +409,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
       notify(
         `${emptyDimension} was an empty array — an explicit empty selection matches nothing. Omit ${emptyDimension} to query every code in that dimension${emptyDimension === 'source_codes' ? ', or pass source codes carried by observations in this domain' : ', or pass codes from faostat_resolve_codes'}.`,
       );
-      return { domain: code, observations: [], spilled: false, truncated: false };
+      return { ...domain, observations: [], spilled: false, truncated: false };
     }
 
     // Every stored text identity is uppercase, and the input pattern admits lowercase
@@ -445,7 +455,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
           ? `Offset ${input.offset} is past the end of the ${pastEnd.total} matching observations, so this page is empty. Call again with offset ${Math.floor((pastEnd.total - 1) / limit.effective) * limit.effective} for the last page.`
           : `Offset ${input.offset} is past the end of the match, so this page is empty; more than ${TOTAL_COUNT_CAP} observations matched (totalCount ${TOTAL_COUNT_CAP} is a floor). Call again with a lower offset — offset ${TOTAL_COUNT_CAP} still returns rows.`,
       );
-      return { domain: code, observations: [], spilled: false, truncated: false };
+      return { ...domain, observations: [], spilled: false, truncated: false };
     }
 
     if (rows.length === 0) {
@@ -483,7 +493,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
         `No observations matched in ${code}. Widen the year range, relax filters, or re-check codes with faostat_resolve_codes${input.include_aggregates ? '' : ' (aggregates are excluded by default — set include_aggregates=true for regional roll-ups)'}.`,
       );
       return {
-        domain: code,
+        ...domain,
         observations: [],
         spilled: false,
         truncated: false,
@@ -498,7 +508,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
     const following = lastPage ? undefined : input.offset + rows.length;
     const nextOffset = following !== undefined && following <= OFFSET_CAP ? following : undefined;
 
-    // A first page that overflowed stages the whole match when the canvas is on;
+    // Only an overflowing first page stages rows, up to STAGE_MAX_ROWS;
     // later pages, and a page that holds the whole match, stage nothing.
     let stagingFailed = false;
     if (nextOffset !== undefined && input.offset === 0 && canvasEnabled()) {
@@ -509,7 +519,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
           sourceTool: 'faostat_query_observations',
           schema: OBSERVATION_TABLE_SCHEMA,
           // The stream overflows `limit`, so the buffered set registers even when it
-          // fits the char budget: every row past the page is on the table (#14).
+          // fits the character budget (#14).
           previewLimit: limit.effective,
           queryParams: {
             domain: code,
@@ -540,7 +550,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
             : `Result of ${staged.rowCount} observations staged on canvas table ${staged.tableName} (canvas_id ${staged.canvasId}); the first ${observations.length} are shown inline. Call ${describe} for its columns and types, then faostat_dataframe_query for GROUP BY, ranking, and time-series analysis over the full set — or continue with offset ${nextOffset} for the next page.`,
         );
         return {
-          domain: code,
+          ...domain,
           observations,
           spilled: true,
           truncated: staged.truncated,
@@ -575,7 +585,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
         : `${stagingFailed ? 'Staging the full set to a canvas table failed, so the rows past this page are on no table — page through them with offset. ' : ''}Showing observations ${input.offset + 1}–${following} of ${matched.exact ? matched.total : `more than ${TOTAL_COUNT_CAP} (totalCount ${TOTAL_COUNT_CAP} is a floor)`}. ${continuation}`,
     );
     return {
-      domain: code,
+      ...domain,
       observations,
       spilled: false,
       truncated: false,
@@ -598,6 +608,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
       lines.push('_Returned inline — no canvas table was staged for this result._\n');
     }
     lines.push(`**${result.observations.length} observation(s)** in ${result.domain}\n`);
+    if (result.indexed_release) lines.push(`Release checkpoint: ${result.indexed_release}\n`);
     if (result.available_elements !== undefined) {
       lines.push(
         'Elements observed for the selected items across this domain; these do not establish requested area/year/source coverage:',

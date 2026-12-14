@@ -1,8 +1,8 @@
 /**
  * @fileoverview `faostat_query_observations` paging (#52): `limit` is the page in
  * every state — DataCanvas on or off, match within or over `limit` — and `offset`
- * reaches every row past it. A first page (offset 0) whose match exceeds `limit`
- * also stages the whole match when the canvas is on; no later page stages. The
+ * reaches later pages up to the offset bound. An overflowing first page
+ * also stages up to 50,000 rows with the canvas on. No later page stages. The
  * total is exact up to 50,000 and a disclosed floor beyond, and `nextOffset`
  * keeps advancing past it. Every offset a response names is fed back through the
  * tool's own input parse and called, so no notice names a call the caller cannot
@@ -82,6 +82,8 @@ async function queryWire(tenantId: string, input: QueryInput): Promise<WireQuery
   expect(wire.isError).toBeFalsy();
   const blocks = wire.content.map((c) => (c.type === 'text' ? c.text : ''));
   const structured = wire.structuredContent as Record<string, unknown>;
+  expect(structured.indexed_release).toBe('2025-12-31T00:00:00');
+  expect(blocks[0]).toContain('Release checkpoint: 2025-12-31T00:00:00');
   return {
     formatted: blocks[0] ?? '',
     notice: structured.notice as string | undefined,

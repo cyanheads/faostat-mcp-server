@@ -193,6 +193,8 @@ describe('faostat_commodity_profile notice (canvas on, merged set fits inline)',
 
   it('points the fit-inline canvas_id at faostat_dataframe_describe on both surfaces (#23)', async () => {
     const wire = await profileWire('profile-fit-inline-pointer');
+    expect(wire.structured.indexed_release).toEqual({ QCL: '2025-12-31T00:00:00' });
+    expect(wire.formatted).toContain('Release checkpoints: QCL 2025-12-31T00:00:00');
 
     expect(wire.structured.spilled).toBe(false);
     const canvasId = wire.structured.canvas_id as string;
@@ -559,6 +561,13 @@ describe('faostat_commodity_profile staged-set notice (trade included) (#19, #23
 
   it('names the merged table and points at describe-then-query on both surfaces', async () => {
     const wire = await profileWire('profile-merged-wire');
+    expect(wire.structured.indexed_release).toEqual({
+      QCL: '2025-12-31T00:00:00',
+      TCL: '2025-12-31T00:00:00',
+    });
+    expect(wire.formatted).toContain(
+      'Release checkpoints: QCL 2025-12-31T00:00:00, TCL 2025-12-31T00:00:00',
+    );
     const tableName = wire.structured.table_name as string;
     const canvasId = wire.structured.canvas_id as string;
 
