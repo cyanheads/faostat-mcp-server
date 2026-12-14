@@ -34,6 +34,7 @@ import { listDomainsTool } from '@/mcp-server/tools/definitions/list-domains.too
 import { queryObservationsTool } from '@/mcp-server/tools/definitions/query-observations.tool.js';
 import { resolveCodesTool } from '@/mcp-server/tools/definitions/resolve-codes.tool.js';
 import { setCanvas } from '@/services/canvas-accessor.js';
+import { STAGE_MAX_ROWS } from '@/services/canvas-staging.js';
 import { type FaostatMirror, initFaostatMirror } from '@/services/faostat-mirror/index.js';
 import { ScheduledRefresh } from '@/services/faostat-mirror/scheduled-refresh.js';
 
@@ -96,6 +97,7 @@ await createApp({
   // rather than left to a deployment's MCP_SESSION_MODE, which still wins when it
   // carries a meaningful value. No `require: 'stateful'`: nothing here needs it.
   sessionMode: 'stateless',
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
   skills: 'skills',
   tools: [
     listDomainsTool,
@@ -108,7 +110,7 @@ await createApp({
   ].map((definition) => (clampLimits ? definition : withStrictCountInputs(definition))),
   // A disabled tool is absent from tools/list, so the drop sentence rides only
   // when the tool is callable.
-  instructions: `Global food & agriculture statistics from the UN FAOSTAT bulk-download corpus, served from a local SQLite mirror. Workflow: faostat_list_domains to find a domain code → faostat_resolve_codes to resolve commodity/country/metric identities → faostat_query_observations for the data. Numeric items use item_codes; alphanumeric items use exact code_text values in item_codes_text. Aggregate areas are excluded by default unless area_codes are explicit or include_aggregates=true. Item groups can still overlap their members; a null item kind does not establish that items are safe to sum. Keep elements, units, reporting periods, and source estimates separate. Period rows use their midpoint as year for filtering; value_qualifier marks a bound rather than an exact value. faostat_query_observations returns up to limit rows from offset; pass nextOffset back as offset for the next page. With DataCanvas on, a first page whose match exceeds limit also stages the whole match to a canvas table, as faostat_commodity_profile does with an observation set too large to inline; discover a staged table's columns with faostat_dataframe_describe, then query it with faostat_dataframe_query.${dataframeDropEnabled ? ' faostat_dataframe_drop removes a staged table before its 2-hour TTL once an analysis with it is finished.' : ''} faostat_commodity_profile bundles producers + trend + trade for one QCL commodity. Honor every observation's data-quality flag: commonly A=Official, B=time-series break, E=Estimated, I=Imputed, M=Missing, T=Unofficial, X=from an international organization, with others defined per domain. Never assume an unrecognized flag means official.`,
+  instructions: `Global food & agriculture statistics from the UN FAOSTAT bulk-download corpus, served from a local SQLite mirror. Workflow: faostat_list_domains to find a domain code → faostat_resolve_codes to resolve commodity/country/metric identities → faostat_query_observations for the data. Numeric items use item_codes; alphanumeric items use exact code_text values in item_codes_text. Aggregate areas are excluded by default unless area_codes are explicit or include_aggregates=true. Item groups can still overlap their members; a null item kind does not establish that items are safe to sum. Keep elements, units, reporting periods, and source estimates separate. Period rows use their midpoint as year for filtering; value_qualifier marks a bound rather than an exact value. faostat_query_observations returns up to limit rows from offset; pass nextOffset back as offset for the next page. With DataCanvas on, a first page whose match exceeds limit stages up to ${STAGE_MAX_ROWS} rows. The same cap applies when faostat_commodity_profile stages an observation set too large to inline. When truncated is true, the table holds only the first ${STAGE_MAX_ROWS} rows. Discover a staged table's columns with faostat_dataframe_describe, then query it with faostat_dataframe_query.${dataframeDropEnabled ? ' faostat_dataframe_drop removes a staged table before its 2-hour TTL once an analysis with it is finished.' : ''} faostat_commodity_profile bundles producers + trend + trade for one QCL commodity. Honor every observation's data-quality flag: commonly A=Official, B=time-series break, E=Estimated, I=Imputed, M=Missing, T=Unofficial, X=from an international organization, with others defined per domain. Never assume an unrecognized flag means official.`,
   setup(core) {
     const cfg = getServerConfig();
     const domains = selectedDomainCodes(cfg);

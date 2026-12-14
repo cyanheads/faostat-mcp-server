@@ -193,7 +193,7 @@ async function acquireExplicit(
 
 /**
  * Spill an observation row stream to a canvas table. Buffers rows up to the
- * character budget and, when the stream overflows it, registers the full set under
+ * character budget and, on overflow, registers up to {@link STAGE_MAX_ROWS} rows in
  * a fresh `faostat_<id>` table with a 2h TTL + provenance. Returns a degraded
  * (non-spilled) result if the canvas op fails — except that a caller-named
  * `canvasId` that does not resolve fails the call with `canvas_not_found` (#35).

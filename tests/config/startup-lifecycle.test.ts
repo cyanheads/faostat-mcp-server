@@ -95,8 +95,12 @@ describe('startup lifecycle', () => {
       process.env.FAOSTAT_DATAFRAME_DROP_ENABLED = 'true';
     });
     const options = await load();
+    expect(options.usageReporting).toEqual({
+      endpoint: 'https://telemetry.cyanheads.com/v1/reports',
+    });
     expect(process.env.CANVAS_PROVIDER_TYPE).toBe('duckdb');
     expect(options.instructions).toContain('faostat_dataframe_drop removes');
+    expect(options.instructions).toMatch(/50,?000/);
     expect(options.tools).toHaveLength(7);
     options.setup?.(coreFor('stdio'));
     expect(boundary.init).toHaveBeenCalledWith({
