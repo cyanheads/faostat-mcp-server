@@ -36,8 +36,8 @@ export class ScheduledRefresh {
 
   /**
    * Refresh each selected domain in turn. A domain whose store another process is
-   * syncing (`sync_locked`) is skipped and the run moves on; any other failure
-   * rejects the run, which the scheduler logs at `error`. A run that {@link stop} ends
+   * syncing (`sync_locked`) is skipped. Log other failures, including a domain's
+   * timeout, and continue to the next domain. A run that {@link stop} ends
    * resolves — the mirror's runner has already logged `Mirror sync stopped` at
    * `info` for a sync it cut short, and one stopped while waiting on its statistics
    * build had completed — and once stopped, a run returns without syncing anything.
@@ -72,10 +72,15 @@ export class ScheduledRefresh {
         });
       } catch (err) {
         if (signal.aborted) return;
-        if (!(err instanceof McpError && err.data?.reason === 'sync_locked')) throw err;
-        this.log.info?.(
-          `Skipped the scheduled refresh of ${code} — another process holds its sync lease`,
-        );
+        if (err instanceof McpError && err.data?.reason === 'sync_locked') {
+          this.log.info?.(
+            `Skipped the scheduled refresh of ${code} — another process holds its sync lease`,
+          );
+        } else {
+          this.log.error?.(`Scheduled refresh of ${code} failed`, {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
   }

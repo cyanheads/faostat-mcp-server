@@ -3,7 +3,7 @@
  * `FAOSTAT_REFRESH_CRON`. Drives the real job against a fake mirror whose sync is
  * paced by deferred promises, never by timers: each domain refreshes in turn on a
  * live signal with its own deadline, a domain another process is syncing is skipped
- * while any other failure rejects the run, and `stop()` aborts a run in flight and
+ * while any other failure is logged, and `stop()` aborts a run in flight and
  * resolves only once it has settled. Two cases then run the job on a real mirror
  * store, where the mirror's own runner raises the lease conflict and the stop. The
  * entry point's wiring of the job through `setup()` and `teardown()` is covered in
@@ -92,7 +92,7 @@ describe('ScheduledRefresh', () => {
     ]);
   });
 
-  it('gives each domain its own one-hour deadline, and a run the deadline ends rejects', async () => {
+  it('logs an expired one-hour deadline and gives the next domain a fresh one', async () => {
     const deadlines: AbortController[] = [];
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
       const deadline = new AbortController();
@@ -100,21 +100,26 @@ describe('ScheduledRefresh', () => {
       return deadline.signal;
     });
     const started = deferred();
-    const { refresh, runDomainSync, log } = refreshOver(async (code, { signal }) => {
-      if (code === 'QCL') return RESULT;
-      started.resolve();
-      return untilAborted(signal);
-    });
+    const { refresh, runDomainSync, log } = refreshOver(
+      async (code, { signal }) => {
+        if (code !== 'TCL') return RESULT;
+        started.resolve();
+        return untilAborted(signal);
+      },
+      ['QCL', 'TCL', 'FS'],
+    );
 
     const run = refresh.run();
     await started.promise;
     const expired = new DOMException('The operation timed out.', 'TimeoutError');
     deadlines[1]?.abort(expired);
 
-    // Unlike a stop at shutdown, the scheduler reports this one as a failed run.
-    await expect(run).rejects.toBe(expired);
-    expect(timeout.mock.calls).toEqual([[3_600_000], [3_600_000]]);
-    expect(runDomainSync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL']);
+    await expect(run).resolves.toBeUndefined();
+    expect(timeout.mock.calls).toEqual([[3_600_000], [3_600_000], [3_600_000]]);
+    expect(runDomainSync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL', 'FS']);
+    expect(log.error).toHaveBeenCalledWith('Scheduled refresh of TCL failed', {
+      error: expired.message,
+    });
     expect(log.info).not.toHaveBeenCalled();
   });
 
@@ -153,11 +158,39 @@ describe('ScheduledRefresh', () => {
       conflict('Domain QCL sync is already in progress.', { domain: 'QCL' }),
     ],
     ['an upstream failure', new Error('Domain QCL not found in the FAOSTAT manifest.')],
-  ])('rejects the run on %s and refreshes no further domain', async (_name, error) => {
-    const { refresh, runDomainSync, log } = refreshOver(() => Promise.reject(error));
-    await expect(refresh.run()).rejects.toBe(error);
-    expect(runDomainSync).toHaveBeenCalledTimes(1);
+  ])('logs %s, continues and retries on the next tick', async (_name, error) => {
+    const { refresh, runDomainSync, log } = refreshOver(async () => RESULT);
+    runDomainSync.mockRejectedValueOnce(error);
+    await expect(refresh.run()).resolves.toBeUndefined();
+    await expect(refresh.run()).resolves.toBeUndefined();
+    expect(runDomainSync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL', 'QCL', 'TCL']);
+    expect(log.error.mock.calls).toEqual([
+      ['Scheduled refresh of QCL failed', { error: error.message }],
+    ]);
     expect(log.info).not.toHaveBeenCalled();
+  });
+
+  it('separates failures from a skipped lease and stops during a later download', async () => {
+    const started = deferred();
+    const { refresh, runDomainSync, log } = refreshOver(
+      async (code, { signal }) => {
+        if (code === 'TCL') throw syncLocked();
+        if (code !== 'RL') throw new Error('download failed');
+        started.resolve();
+        return untilAborted(signal);
+      },
+      ['QCL', 'TCL', 'FS', 'RL', 'FBS'],
+    );
+    const run = refresh.run();
+    await started.promise;
+    await refresh.stop();
+    await expect(run).resolves.toBeUndefined();
+    expect(runDomainSync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL', 'FS', 'RL']);
+    expect(log.info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('TCL'));
+    expect(log.error.mock.calls).toEqual([
+      ['Scheduled refresh of QCL failed', { error: 'download failed' }],
+      ['Scheduled refresh of FS failed', { error: 'download failed' }],
+    ]);
   });
 
   it('stops a run in flight: its sync aborts, the run resolves, and stop() waits for it', async () => {

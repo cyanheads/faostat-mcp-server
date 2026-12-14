@@ -79,6 +79,7 @@ export async function runRefresh(
   ctx.log.notice('Starting FAOSTAT mirror refresh', { domains });
   const start = Date.now();
   const skipped: string[] = [];
+  const failed: string[] = [];
   let refreshed = 0;
 
   try {
@@ -89,7 +90,15 @@ export async function runRefresh(
         ctx.log.warning(`Domain ${code} not found in manifest — skipping`);
         continue;
       }
-      const result = await refreshDomain(mirror, code, dataset, ctx);
+      let result: SyncResult | undefined;
+      try {
+        result = await refreshDomain(mirror, code, dataset, ctx);
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        failed.push(code);
+        printFailure(`Refresh of ${code}`, error);
+        continue;
+      }
       if (!result) {
         skipped.push(code);
         ctx.log.warning(`Domain ${code} sync contention deadline expired — skipping`);
@@ -100,12 +109,15 @@ export async function runRefresh(
         `  [${code}] refreshed — ${result.recordsApplied} records applied, ${result.tombstonesApplied} removed`,
       );
     }
+    ctx.signal.throwIfAborted();
     const totalMin = ((Date.now() - start) / 60_000).toFixed(1);
     await mirror.close();
-    if (skipped.length) {
-      console.error(
-        `\nRefreshed ${refreshed} domain(s) in ${totalMin}m. Skipped due to sync contention: ${skipped.join(', ')}.`,
-      );
+    if (failed.length || skipped.length) {
+      const failures = failed.length ? ` Failed: ${failed.join(', ')}.` : '';
+      const contention = skipped.length
+        ? ` Skipped due to sync contention: ${skipped.join(', ')}.`
+        : '';
+      console.error(`\nRefreshed ${refreshed} domain(s) in ${totalMin}m.${failures}${contention}`);
       return 1;
     }
     console.log(`\nRefresh complete in ${totalMin}m across ${refreshed} domain(s).`);

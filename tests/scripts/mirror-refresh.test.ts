@@ -56,15 +56,29 @@ function run(signal: AbortSignal = new AbortController().signal) {
   return { status, log };
 }
 
+it('stops before syncing any domain when the manifest is unavailable', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const sync = vi.spyOn(FaostatMirror.prototype, 'runDomainSync');
+
+  expect(await run().status).toBe(1);
+  expect(sync).not.toHaveBeenCalled();
+  expect(console.error).toHaveBeenCalledWith('\nRefresh failed:', expect.stringContaining('403'));
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining('FAOSTAT_BULK_BASE_URL'));
+});
+
 it.each([
   new Error('disk full'),
   conflict('the sync lost its lease', { reason: 'sync_lease_lost' }),
-])('fails immediately on an unrelated domain failure and reports its message', async (error) => {
-  const sync = vi.spyOn(FaostatMirror.prototype, 'runDomainSync').mockRejectedValue(error);
+])('reports a failed domain and still refreshes later domains: %s', async (error) => {
+  const sync = vi
+    .spyOn(FaostatMirror.prototype, 'runDomainSync')
+    .mockRejectedValueOnce(error)
+    .mockResolvedValue(emptySync);
 
   expect(await run().status).toBe(1);
-  expect(sync.mock.calls.map(([code]) => code)).toEqual(['QCL']);
-  expect(console.error).toHaveBeenCalledWith('\nRefresh failed:', error.message);
+  expect(sync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL', 'FS']);
+  expect(console.error).toHaveBeenCalledWith('\nRefresh of QCL failed:', error.message);
+  expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/Refreshed 2 .*Failed: QCL\.$/));
 });
 
 const locked = () => conflict('The lease is held', { reason: 'sync_locked' });
@@ -108,6 +122,37 @@ it('continues after exhausting the contention budget and names every skipped dom
   expect(sync.mock.calls.filter(([code]) => code === 'TCL').length).toBeGreaterThan(2);
   expect(sync.mock.calls.at(-1)?.[0]).toBe('FS');
   expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/skipped.*QCL, TCL/i));
+});
+
+it('distinguishes multiple failed downloads from a contended store', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(FaostatMirror.prototype, 'runDomainSync').mockImplementation(async (code) => {
+    if (code === 'TCL') throw locked();
+    throw new Error(`Cannot download ${code}`);
+  });
+  const { status } = run();
+  await vi.runAllTimersAsync();
+  expect(await status).toBe(1);
+  expect(console.error).toHaveBeenCalledWith('\nRefresh of QCL failed:', 'Cannot download QCL');
+  expect(console.error).toHaveBeenCalledWith('\nRefresh of FS failed:', 'Cannot download FS');
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringMatching(/Refreshed 0 .*Failed: QCL, FS\. Skipped due to sync contention: TCL\.$/),
+  );
+});
+
+it.each(['SIGINT', 'SIGTERM'])('stops on %s after an earlier domain failed', async (signal) => {
+  const shutdown = new AbortController();
+  const sync = vi
+    .spyOn(FaostatMirror.prototype, 'runDomainSync')
+    .mockRejectedValueOnce(new Error('download failed'))
+    .mockImplementationOnce(async () => {
+      shutdown.abort(new Error(`Aborted by ${signal}`));
+      throw new Error('closed socket');
+    });
+  expect(await run(shutdown.signal).status).toBe(1);
+  expect(sync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL']);
+  expect(console.error).toHaveBeenCalledWith('\nRefresh failed:', `Aborted by ${signal}`);
+  expect(console.error).not.toHaveBeenCalledWith('\nRefresh of TCL failed:', expect.anything());
 });
 
 it('cancels during backoff without retrying or skipping the contended domain', async () => {
