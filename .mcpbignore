@@ -6,6 +6,9 @@
 /framework-skills/
 /docs/
 /.cache/
+/.vitest/
+/node_modules/.vitest-cache/
+/.tsbuildinfo*
 /tests/
 /src/
 /scripts/
