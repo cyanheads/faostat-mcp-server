@@ -1,6 +1,6 @@
 # faostat-mcp-server - Directory Structure
 
-Generated on: 2026-11-20 22:36:56
+Generated on: 2026-12-14 22:47:53
 
 ```text
 faostat-mcp-server/
@@ -167,6 +167,7 @@ faostat-mcp-server/
 │   │       │   ├── query-observations.tool.ts
 │   │       │   └── resolve-codes.tool.ts
 │   │       ├── count-input.ts
+│   │       ├── indexed-release.ts
 │   │       └── markdown-cell.ts
 │   ├── services/
 │   │   ├── faostat-mirror/
@@ -232,6 +233,7 @@ faostat-mcp-server/
 │       ├── dataframe-query-format.test.ts
 │       ├── dataframe-query-reasons.test.ts
 │       ├── error-contract.test.ts
+│       ├── indexed-release.test.ts
 │       ├── list-domains-pagination.test.ts
 │       ├── list-domains-upstream-errors.test.ts
 │       ├── observation-table-format.test.ts
@@ -265,6 +267,7 @@ faostat-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

@@ -7,9 +7,9 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.7.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/faostat-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/faostat-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.7.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/faostat-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/faostat-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/faostat-mcp-server/releases/latest/download/faostat-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=faostat-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvZmFvc3RhdC1tY3Atc2VydmVyIl19) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22faostat-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Ffaostat-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/faostat-mcp-server/releases/latest/download/faostat-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22faostat-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Ffaostat-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -33,7 +33,7 @@ Global food and agriculture statistics from the UN's FAOSTAT: production, trade,
 |:---|:---|
 | `faostat_list_domains` | Discover FAOSTAT statistical domains with codes, descriptions, last-update date, upstream row count, and local index status. The entry point — every query keys on a domain code. |
 | `faostat_resolve_codes` | Resolve human terms to the codes a query needs (areas, items, elements), flagging each area as a country or an aggregate region and carrying its M49 code. |
-| `faostat_query_observations` | Query a domain's cube by area(s), item(s), element(s), and year range. Returns pages of up to `limit` rows by an `offset` of at most 100,000; with DataCanvas on, a first page whose match exceeds `limit` also stages the whole match to a canvas table. |
+| `faostat_query_observations` | Query a domain's cube by area(s), item(s), element(s), and year range. Returns pages of up to `limit` rows by an `offset` of at most 100,000; with DataCanvas on, a first page whose match exceeds `limit` also stages up to 50,000 matching rows for SQL. |
 | `faostat_commodity_profile` | Workflow: assemble top producers, the production trend, and trade flows for one commodity from the production and trade domains in a single call. The elements follow what the item carries: Production, or Stocks for live-animal items. `trade_item_code` ranks trade on another TCL item for crops traded mostly in processed form. |
 | `faostat_dataframe_query` | Run a read-only SQL `SELECT` against the canvas tables staged by the analytical tools. |
 | `faostat_dataframe_describe` | List the canvas tables staged this session, each with provenance, row count, and column schema. |
@@ -44,9 +44,10 @@ Global food and agriculture statistics from the UN's FAOSTAT: production, trade,
 ### `faostat_list_domains` <sub>tool</sub>
 
 - Full FAOSTAT catalog (~69 domains) read live from the bulk manifest, annotated with local mirror status
-- `code` for an exact domain lookup; `topic` substring filter over code/name/topic; `indexed_only` to list only domains queryable from the local mirror
+- `code` for an exact domain lookup; `topic` substring filter over code/name/topic; `indexed_only` to list selected domains, including those still indexing. Check `index_ready` before querying
 - `offset` + `limit` (at most 200 per call, default 20; a larger value is served at 200 with a notice) page the catalog — response reports `totalMatches`, `truncated`, and `nextOffset`
 - Each entry reports `indexed` / `index_ready` flags, local row count, and last completed sync
+- `indexed_release` gives a ready domain’s stored FAO `DateUpdate` checkpoint when known. `stale: true` appears only if the manifest’s `last_update` is newer. A recent sync can leave the checkpoint unchanged
 
 ---
 
@@ -54,11 +55,12 @@ Global food and agriculture statistics from the UN's FAOSTAT: production, trade,
 
 - FTS5 full-text `query`, substring `name_contains`, or exact `code` lookup within a `dimension`: `area`, `item`, or `element`; `code_text` looks up alphanumeric items, and `m49_code` (area only) looks up every area carrying an M49 code
 - `query` words are matched as prefixes, each distinct word searched once, and search time is linear in the query's length; quotes, parentheses, asterisks, and control characters separate words. A blank or `*` query lists the dimension; any other query made only of quotes, parentheses, asterisks, and whitespace is rejected as `invalid_query`
+- An area search with no matches also compares whole labels ignoring case, spacing and punctuation (`Vietnam` → `Viet Nam`). Common names such as `UK` and, in QCL and TCL, `soybean`, `soybeans`, `peanut` and `canola` can add candidates after the prefix hits and before paging. The notice identifies additions. Check the label before choosing a code
 - `code_text` and `item_codes_text` are case-insensitive: letters are uppercased before lookup
 - Item/element matches are scoped to codes present in the given `domain`'s cube; area codes are shared across domains
 - Element matches include observed `units`; `item_codes` or `item_codes_text` restrict element discovery and units to selected items. Item/element lookups require that domain to be ready
 - Every area match is flagged `country` or `aggregate` (codes ≥ 5000, plus curated sub-threshold roll-ups such as China=351) and carries `m49_code`, a string with its leading zeros (`840`, `001`); the excluding-intra-trade aggregates carry dotted FAO extensions such as `002.03`, so the codes are FAO's, not ISO numeric codes
-- Verified item groups are marked `aggregate` by domain, including 24 Food Balances (`FBS`) groups and totals. `kind: null` leaves group membership unknown
+- `aggregate` marks verified item groups in QCL, TCL, FBS (24 groups and totals), GLE (8 livestock groups) and RL (9 land-use groups). Avoid adding groups to their members. `kind: null` leaves overlap unknown
 - `limit` (at most 200 per call, default 50; a larger value is served at 200 with a notice) + `offset` page the match set
 - Typed errors: `unknown_domain`, `index_not_ready`, `invalid_text_selector`, `invalid_m49_selector`, `invalid_item_scope`, `invalid_query`, `query_timeout`, `pool_closed`
 
@@ -68,6 +70,7 @@ Global food and agriculture statistics from the UN's FAOSTAT: production, trade,
 
 - Filters by `area_codes` / `item_codes` / `item_codes_text` / `element_codes` / `source_codes` and an inclusive `year_start` / `year_end` range
 - Alphanumeric items retain their exact `item_code_text` with `item_code: null` (`item_codes_text` letters are uppercased before the query); numeric items retain their integer code
+- `indexed_release`, when known, gives the domain’s FAO release checkpoint even on an empty page. An interrupted refresh can leave rows from different releases in the same result
 - Period observations retain `period` (e.g. `2000-2002`) and use its midpoint as `year` for filtering. Censored values retain the numeric bound plus `value_qualifier` (e.g. `<` with `2.5`)
 - Every row carries `area_m49`, the area's M49 code as `faostat_resolve_codes` reports it, shown in an `M49` column
 - Source-specific rows carry `source_code` and `source`; omitting `source_codes` returns all sources, which must be compared separately rather than summed
@@ -75,7 +78,7 @@ Global food and agriculture statistics from the UN's FAOSTAT: production, trade,
 - Aggregate regions excluded by default (`include_aggregates: false`); explicit `area_codes` bypass the exclusion
 - `limit` (default 200, at most 1000 per call; a larger value is served at 1000 with `requestedLimit`/`effectiveLimit` and a notice) is the page size and `offset` its start; `nextOffset` continues while rows remain, with or without DataCanvas, and `totalCount` is exact up to 50,000 and on the last page, and on any other page a floor past 50,000, which `totalCountIsFloor: true` discloses
 - `offset` reaches at most 100,000 rows into a match (a larger value is rejected); a page whose next page would start past that carries no `nextOffset`, and its notice says to partition the query by `year_start`/`year_end` or narrower codes and page each part from `offset` 0
-- With DataCanvas on, a first page (`offset` 0) whose match exceeds `limit` also stages the whole match to a canvas table (50,000-row staging cap) — `faostat_dataframe_describe` for its columns, then SQL via `faostat_dataframe_query`
+- With DataCanvas on, a first page (`offset` 0) whose match exceeds `limit` also stages up to 50,000 matching rows. If `truncated` is true, continue from `offset: 50000` or partition by year or codes. Inspect columns with `faostat_dataframe_describe`, then run SQL with `faostat_dataframe_query`
 - Every row carries its data-quality `flag` (`A`/`E`/`I`/`B`/`M`/`T`/`X`, others per domain) — never dropped
 - Typed errors: `domain_not_indexed`, `index_not_ready`, `canvas_not_found`, `invalid_year_range`, `conflicting_item_selectors`, `query_timeout`, `pool_closed`
 
@@ -84,6 +87,7 @@ Global food and agriculture statistics from the UN's FAOSTAT: production, trade,
 ### `faostat_commodity_profile` <sub>tool</sub>
 
 - Selects one QCL item with `item_code` or `item_query` (code takes precedence), then ranks top producers/exporters/importers and returns an annual production trend
+- `indexed_release` maps each consulted domain (QCL and, when available, TCL) to its known FAO release checkpoint, even for empty rankings. Domains without a valid checkpoint are omitted, as is an empty map
 - `trade_item_code` (a TCL item code) ranks `top_exporters` and `top_importers`, their units, and the staged TCL rows on that item instead, for crops traded mostly in processed form (paddy rice 27 trades as rice milled equivalent 30); producers, the trend, and the element choice stay on the selected item. `trade_item` echoes `{ code, name }` when the input was supplied and TCL is indexed and has finished its initial sync. Find the code with `faostat_resolve_codes` on `domain: "TCL"`
 - The elements follow what the item carries: Production (5510) and tonne trade quantities (5610/5910) for an item with Production; for live-animal items, which have none, their Stocks elements (5111, 5112, 5114) and every import/export quantity element they carry, grouped by unit. `ranking_elements` names each ranking's elements and units, and the section headings repeat them
 - Query selection prefers a unique exact label after trimming, collapsing whitespace, case folding, and comparing `;` and `,` alike (`Peas, dry` selects `Peas; dry`); otherwise requires a unique relevance match. For ambiguous terms such as `maize` or `milk`, call `faostat_resolve_codes` with `domain: "QCL"`, `dimension: "item"`, and the query, then pass the selected `item_code` (e.g. `56` for maize grain)
@@ -189,8 +193,16 @@ The Claude Desktop extension bundle runs over stdio with DataCanvas disabled. Us
 | `MCP_AUTH_MODE` | Auth mode: `none`, `jwt`, or `oauth`. | `none` |
 | `MCP_LOG_LEVEL` | Log level (RFC 5424). | `info` |
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<project-root>/logs` |
+| `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry) for spans, metrics, and completion logs. | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`. Setting `DO_NOT_TRACK` to any value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When enabled, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown. It includes tool-call counts, failure types, latency, the server and runtime versions, OS, and CPU architecture. It identifies the install only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ## Running the server
 
@@ -241,7 +253,9 @@ After upgrading an older mirror, run `mirror:refresh`. Each row records the upda
 
 A refresh removes the rows its rebuilt domain file does not carry and prints `<N> records applied, <M> removed` per domain.
 
-`mirror:refresh` retries a contended domain with backoff for up to two minutes before starting another attempt. An SQLite operation already in progress can finish its lock wait. If contention persists, the command reports which domains it skipped, refreshes later domains, and exits nonzero.
+`mirror:refresh` retries a contended domain with backoff within a two-minute window. An SQLite operation already in progress can finish its lock wait. If contention persists, the command skips that domain and moves on. It also continues after a domain fails, then lists failures and contention skips separately and exits 1 if either occurred. A failed initial manifest fetch or an interrupt stops the run.
+
+The HTTP schedule skips a held sync lease immediately. It logs other failures, including a domain’s one-hour timeout, and tries the remaining domains. The next scheduled run retries failed domains. A shutdown stops the run.
 
 `mirror:refresh` also builds query-planner statistics (`ANALYZE`) when they are missing, stale after a data change, or incomplete for the current indexes. The server checks the persisted state on data reads and can schedule a background build while continuing to answer queries. Reads defer maintenance while a sync or closing statistics build holds the domain lease. If another process publishes fresh statistics, the server reopens its worker connections to pick up the new query plans.
 
