@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.7.3](changelog/0.7.x/0.7.3.md) — 2026-12-14
+
+FAOSTAT code searches recognize common country and commodity names. Data tools report the FAO release checkpoint stored in the mirror.
+
 ## [0.7.2](changelog/0.7.x/0.7.2.md) — 2026-11-20
 
 FAOSTAT searches can be cancelled during mirror maintenance, and Food Balances item lookups identify 24 aggregate groups and totals.
