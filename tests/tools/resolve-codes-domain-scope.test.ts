@@ -24,8 +24,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMockContext, getEnrichment } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commodityProfileTool } from '@/mcp-server/tools/definitions/commodity-profile.tool.js';
 import { resolveCodesTool } from '@/mcp-server/tools/definitions/resolve-codes.tool.js';
 import { type FaostatMirror, initFaostatMirror } from '@/services/faostat-mirror/index.js';
 import {
@@ -109,6 +110,129 @@ async function resolve(input: Record<string, unknown>) {
   const result = await resolveCodesTool.handler(resolveCodesTool.input.parse(input), ctx);
   return { result, enrichment: getEnrichment(ctx) };
 }
+
+describe('faostat_resolve_codes common names', () => {
+  let dir: string;
+  let mirror: FaostatMirror;
+  const area = { dimension: 'area', domain: 'QCL' } as const;
+  const item = { dimension: 'item', domain: 'QCL' } as const;
+  const elements = [{ code: 5510, name: 'Production' }];
+  const beans = { code: 236, name: 'Soya beans' };
+  const oil = { code: 271, name: 'Rapeseed or canola oil; crude' };
+  const seed = { code: 270, name: 'Rape or colza seed' };
+  const nuts = { code: 242, name: 'Groundnuts; excluding shelled' };
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'faostat-common-names-'));
+    mirror = await syncDomains(dir, {
+      QCL: { elements, items: [beans, oil, seed] },
+      TCL: { elements, items: [nuts, { code: 247, name: 'Peanut butter' }] },
+      FBS: { elements, items: [beans] },
+    });
+    await mirror.dimensions.upsertAreas([
+      { area_code: 229, area: 'United Kingdom', area_m49: '826', kind: 'country' },
+      { area_code: 230, area: 'Ukraine', area_m49: '804', kind: 'country' },
+      { area_code: 237, area: 'Viet Nam', area_m49: '704', kind: 'country' },
+    ]);
+  });
+
+  afterEach(async () => {
+    await mirror.close();
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    [area, 'Vietnam', 237, 'Viet Nam'],
+    [area, 'Vie.tnam', 237, 'Viet Nam'],
+    [area, 'u.K.', 229, 'United Kingdom'],
+    [item, 'SoYB\neAnS', 236, beans.name],
+    [item, 'soybean', 236, beans.name],
+    [item, 'canola', 270, seed.name],
+    [{ ...item, domain: 'tcl' }, 'peanut', 242, nuts.name],
+  ] as const)(
+    'names the added candidate for %j %s on both surfaces',
+    async (scope, query, code, name) => {
+      const wire = await runToolContract(resolveCodesTool, { ...scope, query, limit: 201 });
+      const ranked = query === 'canola' ? [oil] : query === 'peanut' ? [{ code: 247 }] : [];
+      expect(wire.structuredContent).toMatchObject({
+        matches: [...ranked, { code, name }],
+        totalMatches: ranked.length + 1,
+        truncated: false,
+        notice: expect.stringContaining(
+          `Added candidates for query ${JSON.stringify(query)}: ${name} (${code})`,
+        ),
+      });
+      const text = wire.content
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('\n');
+      expect(text).toContain(`**${code}** — ${name}`);
+      expect(text).toContain(
+        `Added candidates for query ${JSON.stringify(query)}: ${name} (${code})`,
+      );
+      expect(text).toContain('200');
+    },
+  );
+
+  it('appends a missing target once before paging, even when the first page is full', async () => {
+    const input = { ...area, query: 'UK', limit: 1 };
+    for (const [offset, code] of [230, 229, undefined].entries()) {
+      const wire = await runToolContract(resolveCodesTool, { ...input, offset });
+      expect(wire.structuredContent).toMatchObject({
+        matches: code ? [{ code }] : [],
+        totalMatches: 2,
+        truncated: offset === 0,
+        notice: expect.stringContaining('United Kingdom (229)'),
+      });
+      if (offset === 0) expect(wire.structuredContent).toHaveProperty('nextOffset', 1);
+      else expect(wire.structuredContent).not.toHaveProperty('nextOffset');
+      const text = wire.content
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('\n');
+      expect(text).toContain(code ? `**${code}**` : 'Offset 2 is past the 2');
+    }
+    await mirror.dimensions.upsertAreas([
+      { area_code: 229, area: 'UK', area_m49: '826', kind: 'country' },
+    ]);
+    const duplicate = await resolve({ ...area, query: 'UK' });
+    expect(duplicate.enrichment.totalMatches).toBe(2);
+    expect(duplicate.enrichment.notice).toBeUndefined();
+  });
+
+  it('keeps ordinary search and profile selection independent of common names', async () => {
+    for (const [scope, query, code] of [
+      [area, 'Viet-Nam', 237],
+      [area, 'u. K.', 229],
+      [item, 'SoY\nBeAnS', 236],
+    ] as const) {
+      const natural = await resolve({ ...scope, query });
+      expect(natural.result.matches).toMatchObject([{ code }]);
+      expect(natural.enrichment.notice).toBeUndefined();
+    }
+    for (const input of [
+      { ...area, query: 'Turkey' },
+      { ...area, name_contains: 'Vietnam' },
+      { ...item, query: 'soybea' },
+      { ...item, query: 'soybean cake' },
+      { ...item, query: 'soy.bean' },
+      { ...item, query: 'peanut' },
+      { ...item, query: 'soybean', domain: 'FBS' },
+      { ...item, query: 'soybean', dimension: 'element' },
+    ] as const) {
+      const wire = await runToolContract(resolveCodesTool, input);
+      expect(wire.structuredContent).toMatchObject({ matches: [], totalMatches: 0 });
+    }
+    const exact = await resolve({ ...area, name_contains: 'UK', query: 'UK', code: 2, offset: 20 });
+    expect(exact.result.matches).toMatchObject([{ code: 2 }]);
+    expect(exact.enrichment.notice).toBeUndefined();
+    const profile = await runToolContract(commodityProfileTool, { item_query: 'soybean' });
+    expect(profile.structuredContent).toMatchObject({ error: { data: { reason: 'no_match' } } });
+    expect(profile.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('No QCL item matched "soybean"'),
+    });
+  });
+});
 
 describe('faostat_resolve_codes domain-scoped resolution (#8)', () => {
   let dir: string;

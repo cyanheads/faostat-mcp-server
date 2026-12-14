@@ -960,6 +960,76 @@ describe('item vocabulary from the data rows (#64)', () => {
 
   const listing = (domain: string) => mirror.resolve(domain, 'item', { limit: 50 });
 
+  it.each([
+    {
+      domain: 'GLE',
+      groups: [1048, 1054, 1749, 1755, 1757, 1759, 1760, 2029],
+      other: [
+        946, 960, 961, 976, 1016, 1049, 1051, 1052, 1053, 1068, 1079, 1096, 1107, 1110, 1126, 1177,
+      ],
+    },
+    {
+      domain: 'RL',
+      groups: [6600, 6601, 6602, 6610, 6620, 6621, 6646, 6655, 6717],
+      other: [
+        6611, 6616, 6630, 6633, 6640, 6641, 6642, 6643, 6644, 6645, 6649, 6650, 6656, 6657, 6659,
+        6664, 6665, 6666, 6668, 6669, 6670, 6671, 6672, 6680, 6681, 6682, 6690, 6694, 6695, 6714,
+        6716, 6762, 6767, 6771, 6773, 6774,
+      ],
+    },
+  ])(
+    'marks only verified $domain groups across selectors and domains',
+    async ({ domain, groups, other }) => {
+      const codes = [...groups, ...other].sort((a, b) => a - b);
+      const items = codes.map((code) => ({ code, name: `Item ${code}` }));
+      const vocab = { elements: PRODUCTION, items };
+      await syncDomains([
+        [domain, vocab],
+        ['QCL', vocab],
+      ]);
+      const base = { domain: domain.toLowerCase(), dimension: 'item' } as const;
+      for (const selector of [{ query: 'Item' }, { name_contains: 'tem' }, {}]) {
+        for (let offset = 0; offset < codes.length; offset += 11) {
+          const page = codes.slice(offset, offset + 11);
+          const wire = await runToolContract(resolveCodesTool, {
+            ...base,
+            ...selector,
+            limit: 11,
+            offset,
+          });
+          expect(wire.structuredContent).toMatchObject({
+            totalMatches: codes.length,
+            matches: page.map((code) => ({
+              code,
+              kind: groups.includes(code) ? 'aggregate' : null,
+            })),
+          });
+          for (const code of page) {
+            const mark = groups.includes(code) ? ' [aggregate]' : '';
+            expect(text(wire)).toContain(`**${code}** — Item ${code}${mark} (CPC`);
+          }
+        }
+      }
+      for (const code of codes) {
+        const wire = await runToolContract(resolveCodesTool, { ...base, code });
+        const group = groups.includes(code);
+        expect(wire.structuredContent).toMatchObject({
+          matches: [{ code, kind: group ? 'aggregate' : null }],
+        });
+        expect(text(wire).includes('[aggregate]')).toBe(group);
+      }
+      expect((await listing('QCL')).matches).toMatchObject(
+        codes.map((code) => ({ code, kind: null })),
+      );
+      const { rows } = await mirror.queryObservations(domain, {
+        includeAggregates: false,
+        limit: 100,
+        offset: 0,
+      });
+      expect([...new Set(rows.map((row) => row.item_code))].sort()).toEqual([...codes].sort());
+    },
+  );
+
   it('classifies a verified FBS group on both tool response surfaces', async () => {
     await syncDomains([
       [

@@ -63,7 +63,7 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
       .string()
       .optional()
       .describe(
-        'Guidance when limit was above its cap, nothing matched, more pages remain, or the dimension is not yet indexed.',
+        'Names and codes of added search candidates, plus guidance for clamped limits, empty matches and paging.',
       ),
   },
 
@@ -144,7 +144,7 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
       .string()
       .optional()
       .describe(
-        'Full-text search term, FTS5-matched against the dimension labels with prefix matching (e.g. "wheat", "import quantity"). Relevance-ranked. Quotes, parentheses, asterisks, and control characters separate words. Blank or "*" reads as omitted; any other value made only of quotes, parentheses, asterisks, and whitespace, such as "()", fails invalid_query. Unread when code, code_text, or m49_code is given.',
+        'FTS5 full-text prefix search against labels (e.g. "wheat", "import quantity"). Relevance-ranked hits come first. Whole common names can add candidates for areas and QCL/TCL items. When no area matches, whole labels also match ignoring case, punctuation and spacing. Quotes, parentheses, asterisks, and control characters separate words. Blank or "*" reads as omitted. Other values made only of quotes, parentheses, asterisks and whitespace fail invalid_query. Unread when code, code_text, or m49_code is given.',
       ),
     name_contains: z
       .string()
@@ -244,7 +244,9 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
           })
           .describe('One resolved code match.'),
       )
-      .describe('Matching codes, relevance-ranked for query mode, else by code.'),
+      .describe(
+        'Matching codes, relevance-ranked FTS5 hits then added candidates for query mode, else by code.',
+      ),
   }),
 
   async handler(input, ctx) {
@@ -305,13 +307,13 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
     // match, m49_code with every area carrying the code — so limit never binds there
     // and is not clamped; the mirror ignores it on that path.
     const limit = exactCode ? undefined : LIMIT.clamp(ctx, input.limit);
-    const { matches, total } = await mirror.resolve(input.domain, input.dimension, {
+    const { matches, total, candidates } = await mirror.resolve(input.domain, input.dimension, {
       ...(input.code !== undefined ? { code: input.code } : {}),
       ...(codeText !== undefined ? { codeText } : {}),
       ...(m49Code !== undefined ? { m49Code } : {}),
       ...(input.item_codes !== undefined ? { itemCodes: input.item_codes } : {}),
       ...(itemCodesText !== undefined ? { itemCodesText } : {}),
-      ...(query !== undefined ? { query } : {}),
+      ...(query !== undefined ? { query, commonNames: true } : {}),
       ...(input.name_contains ? { nameContains: input.name_contains } : {}),
       limit: limit?.effective ?? 1,
       offset: input.offset,
@@ -341,6 +343,10 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
               : input.name_contains
                 ? `name containing ${quoteSearchText(input.name_contains)}`
                 : undefined;
+    if (candidates) {
+      const names = candidates.map(({ name, code }) => `${name} (${code})`).join(', ');
+      notices.push(`Added candidates for ${criterion}: ${names}.`);
+    }
     if (matches.length === 0) {
       // Element resolution keeps only the elements observed for the selected items.
       const scope =

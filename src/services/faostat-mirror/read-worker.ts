@@ -94,10 +94,7 @@ export interface CloseRequest {
 
 /** A job the pool dispatches — a read or a statistics build. */
 export type JobRequest =
-  | ReadRequest
-  | AnalyzeRequest
-  | PrepareIndexesRequest
-  | ResolveDimensionRequest;
+  ReadRequest | AnalyzeRequest | PrepareIndexesRequest | ResolveDimensionRequest;
 
 export type WorkerRequest = JobRequest | CloseRequest;
 

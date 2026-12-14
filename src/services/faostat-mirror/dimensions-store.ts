@@ -11,7 +11,7 @@
 
 import { join } from 'node:path';
 import { openSqliteHandle, type SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
-import { DIMENSION_CONFIG } from './dimension-search.js';
+import { DIMENSION_CONFIG, type DimensionSearchResult } from './dimension-search.js';
 import type { ReadPool } from './read-pool.js';
 import {
   type AreaKind,
@@ -26,6 +26,11 @@ import {
 
 /** Filename for the shared dimension database inside the mirror directory. */
 export const DIMENSIONS_DB_FILE = 'dimensions.db';
+
+/** A page of resolved identities, with the full search's count and any added candidates. */
+export interface Resolution extends Pick<DimensionSearchResult, 'total' | 'candidates'> {
+  matches: ResolvedCode[];
+}
 
 /** FTS5 tokenizer: Unicode-aware, diacritic-stripping (matches the framework default). */
 const FTS_TOKENIZER = 'unicode61 remove_diacritics 2';
@@ -354,6 +359,7 @@ export class DimensionsStore {
       code?: number;
       codeText?: string;
       query?: string;
+      commonNames?: boolean;
       /** Prefer normalized exact labels across the complete scoped vocabulary. */
       preferExact?: boolean;
       nameContains?: string;
@@ -362,7 +368,7 @@ export class DimensionsStore {
       domainCodes?: (number | string)[];
     },
     signal?: AbortSignal,
-  ): Promise<{ matches: ResolvedCode[]; total: number }> {
+  ): Promise<Resolution> {
     const h = await this.open();
     const cfg = DIMENSION_CONFIG[dimension];
     const codeColumn =
@@ -392,6 +398,7 @@ export class DimensionsStore {
             query,
             limit,
             offset,
+            ...(opts.commonNames ? { commonNames: true } : {}),
             ...(preferExact === undefined ? {} : { preferExact }),
             ...(domainCodes === undefined ? {} : { domainCodes }),
           },
@@ -400,6 +407,7 @@ export class DimensionsStore {
       );
       return {
         matches: result.rows.map((row) => this.toResolved(dimension, row)),
+        ...(result.candidates ? { candidates: result.candidates } : {}),
         total: result.total,
       };
     }

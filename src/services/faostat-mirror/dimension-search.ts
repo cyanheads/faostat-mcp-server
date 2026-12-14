@@ -27,6 +27,8 @@ export const DIMENSION_CONFIG: Record<DimensionKind, DimensionConfig> = {
 
 /** Input for a text lookup against the shared dimensions database. */
 export interface DimensionSearchOptions {
+  /** Only for explicit candidate discovery in a supported dimension and domain. */
+  commonNames?: boolean;
   domainCodes?: (number | string)[];
   limit: number;
   offset?: number;
@@ -36,8 +38,39 @@ export interface DimensionSearchOptions {
 
 /** Search page and exact total before pagination. */
 export interface DimensionSearchResult {
+  /** Additional candidates across the entire result, including those outside this page. */
+  candidates?: { code: number; name: string }[];
   rows: Record<string, unknown>[];
   total: number;
+}
+
+const AREA_ALIASES = new Map([
+  ['turkey', 223],
+  ['laos', 120],
+  ['ivorycoast', 107],
+  ['southkorea', 117],
+  ['northkorea', 116],
+  ['usa', 231],
+  ['u.s.a', 231],
+  ['u.s.a.', 231],
+  ['uk', 229],
+  ['u.k', 229],
+  ['u.k.', 229],
+  ['czechrepublic', 167],
+  ['burma', 28],
+  ['swaziland', 209],
+]);
+
+const ITEM_ALIASES = new Map([
+  ['soybean', 236],
+  ['soybeans', 236],
+  ['peanut', 242],
+  ['canola', 270],
+]);
+
+/** Punctuation is insignificant only when comparing entire stored area labels. */
+function foldedArea(label: string): string {
+  return label.toLowerCase().replace(/[\s\p{P}]/gu, '');
 }
 
 /**
@@ -172,10 +205,43 @@ export function searchDimension(
   const byRowid = h.prepare<Record<string, unknown>>(
     `SELECT * FROM ${cfg.table} WHERE ${dimension === 'item' ? 'id' : cfg.codeColumn} = ?`,
   );
-  const ids = ftsRowids(h, cfg.ftsTable, toFtsMatchGroups(opts.query))
+  const ranked = ftsRowids(h, cfg.ftsTable, toFtsMatchGroups(opts.query))
     .map((rowid) => byRowid.get(rowid))
     .filter((r): r is Record<string, unknown> => r !== undefined)
     .filter((r) => !scope || scope.has((r[cfg.codeColumn] ?? r.item_code_text) as number | string));
-  const total = ids.length;
-  return { rows: ids.slice(offset, offset + opts.limit), total };
+  const rankedCount = ranked.length;
+  if (opts.commonNames && dimension !== 'element') {
+    if (dimension === 'area' && rankedCount === 0) {
+      const folded = foldedArea(opts.query);
+      if (folded) {
+        const areas = h.prepare<{ area: string }>('SELECT * FROM areas ORDER BY area_code').all();
+        for (const row of areas) {
+          if (foldedArea(row.area) === folded) ranked.push(row);
+        }
+      }
+    }
+    const aliases = dimension === 'area' ? AREA_ALIASES : ITEM_ALIASES;
+    const code = aliases.get(opts.query.toLowerCase().replace(/\s/gu, ''));
+    if (
+      code !== undefined &&
+      (dimension === 'area' || scope?.has(code)) &&
+      !ranked.some((row) => row[cfg.codeColumn] === code)
+    ) {
+      const target = h
+        .prepare<Record<string, unknown>>(`SELECT * FROM ${cfg.table} WHERE ${cfg.codeColumn} = ?`)
+        .get(code);
+      if (target) ranked.push(target);
+    }
+  }
+  const page: DimensionSearchResult = {
+    rows: ranked.slice(offset, offset + opts.limit),
+    total: ranked.length,
+  };
+  if (ranked.length > rankedCount) {
+    page.candidates = ranked.slice(rankedCount).map((row) => ({
+      code: Number(row[cfg.codeColumn]),
+      name: String(row[cfg.labelColumn]),
+    }));
+  }
+  return page;
 }

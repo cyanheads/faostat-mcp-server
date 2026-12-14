@@ -33,7 +33,7 @@ import {
   sqliteMirrorStore,
 } from '@cyanheads/mcp-ts-core/mirror';
 import { getServerConfig } from '@/config/server-config.js';
-import { DimensionsStore } from './dimensions-store.js';
+import { DimensionsStore, type Resolution } from './dimensions-store.js';
 import { makeDomainSync } from './ingester.js';
 import { fetchManifest, findDataset } from './manifest.js';
 import {
@@ -48,7 +48,6 @@ import type {
   DimensionKind,
   ManifestDataset,
   ObservationRow,
-  ResolvedCode,
   YearAggregateRow,
 } from './types.js';
 import { AGGREGATE_AREA_CODE_THRESHOLD, AGGREGATE_AREA_CODES } from './types.js';
@@ -86,14 +85,26 @@ const FILE_STAMP_COLUMN = 'file_date_update';
 const CUBE_COLUMNS: Record<string, string> = { ...RECORD_COLUMNS, [FILE_STAMP_COLUMN]: 'INTEGER' };
 
 /**
- * Verified group aggregates named by FAO's production methodology:
- * https://github.com/SWS-Methodology/faoswsProduction/blob/master/modules/Value%20of%20Agricultural%20Production/main.R
- * Presence verified against each domain's bundled ItemCodes. This positive set is
- * incomplete; an unlisted identity is unknown, never certified safe to sum.
+ * Verified overlaps by domain. Group membership can vary by element, and a
+ * separately reported total may differ from the sum of its components.
+ * An unlisted identity is unknown, never certified safe to sum.
  */
 const AGGREGATE_ITEMS: ReadonlyMap<string, ReadonlySet<number>> = new Map([
+  // https://github.com/SWS-Methodology/faoswsProduction/blob/master/modules/Value%20of%20Agricultural%20Production/main.R
   ['QCL', new Set([1717, 1720, 1723, 1730, 1735, 1738, 1780])],
   ['TCL', new Set([1723])],
+  /**
+   * FAO livestock aggregates, figure 17 (All GHG Animals is All Animals in GLE).
+   * https://www.fao.org/climatechange/41521-05e3c91baed6f1a1f6799294ff2b02876.pdf#page=43
+   */
+  ['GLE', new Set([1048, 1054, 1749, 1755, 1757, 1759, 1760, 2029])],
+  /**
+   * Land classes (Table 1.2), including agriculture beyond agricultural land,
+   * and naturally regenerating forest, which includes primary forest (§1b).
+   * https://www.fao.org/3/cb9910en/cb9910en.pdf#page=45
+   * https://www.fao.org/4/cc4691en/cc4691en.pdf#page=12
+   */
+  ['RL', new Set([6600, 6601, 6602, 6610, 6620, 6621, 6646, 6655, 6717])],
   /**
    * FAO's FBS methodology, CBDstep2.lst (commodity groups) and CBDstep3.lst (totals).
    * https://github.com/SWS-Methodology/faoswsFBSdocumentation/tree/9d83013652a6915d9eecae25837f9d002e916a8e/documentation/Old_code_and_documentation/MACAGF/LST/ITMAG
@@ -176,9 +187,9 @@ function syncLeaseHeld(handle: SqliteHandle): boolean {
 /**
  * A domain's SQLite store that keeps two records of a sync beside the framework's own.
  *
- * Before each page that carries records or tombstones commits through the sync lease,
- * it calls `onRowWrite` and marks the planner statistics stale
- * ({@link MARK_STATISTICS_STALE}) in a statement of its own (#60). The framework
+ * Before committing a page with records or tombstones through the sync lease,
+ * the store marks planner statistics stale ({@link MARK_STATISTICS_STALE})
+ * in a separate statement (#60). The framework
  * seals the page's transaction, so the mark commits just ahead of it rather than with
  * it: a process killed between the two leaves statistics marked stale over rows that
  * did not change, which costs one build, never the reverse.
@@ -357,8 +368,7 @@ const STREAM_COLUMNS =
  * columns (behind {@link FaostatMirror.streamObservations}).
  */
 export type ObservationRead =
-  | { kind: 'page'; limit: number; offset: number }
-  | { kind: 'stream'; limit: number };
+  { kind: 'page'; limit: number; offset: number } | { kind: 'stream'; limit: number };
 
 /**
  * Build the row-read SQL both observation read paths prepare, with its bound
@@ -607,8 +617,11 @@ export class FaostatMirror {
   async status(code: string) {
     const mirror = this.getMirror(code);
     if (!mirror) return;
+    // Check the revision first, as ready() does. Core status reads the completion
+    // marker and checkpoint together, including during a refresh.
+    const revision = ingestRevision(await mirror.raw());
     const status = await mirror.status();
-    return { ...status, ready: status.ready && (await this.ready(code)) };
+    return { ...status, ready: revision !== undefined && status.ready };
   }
 
   /**
@@ -1099,14 +1112,16 @@ export class FaostatMirror {
       query?: string;
       /** Prefer normalized exact labels before relevance matching. */
       preferExact?: boolean;
+      /** Append common-name candidates only for interactive code discovery. */
+      commonNames?: boolean;
       nameContains?: string;
       limit: number;
       offset?: number;
       /** The call's {@link readSignal}, for the cube read that scopes items and elements. */
       signal?: AbortSignal;
     },
-  ): Promise<{ matches: ResolvedCode[]; total: number }> {
-    const { signal, itemCodes, itemCodesText, m49Code, ...lookup } = opts;
+  ): Promise<Resolution> {
+    const { signal, itemCodes, itemCodesText, m49Code, commonNames, ...lookup } = opts;
     if (m49Code !== undefined) {
       const matches = await this.dimensions.areasByM49(m49Code);
       return { matches, total: matches.length };
@@ -1163,9 +1178,16 @@ export class FaostatMirror {
     } else if (dimension === 'item') {
       domainCodes = await this.domainItemCodes(domain, signal);
     }
+    const supportsNames =
+      dimension === 'area' ||
+      (dimension === 'item' && ['QCL', 'TCL'].includes(domain.toUpperCase()));
     const result = await this.dimensions.resolve(
       dimension,
-      { ...lookup, ...(domainCodes ? { domainCodes } : {}) },
+      {
+        ...lookup,
+        ...(domainCodes ? { domainCodes } : {}),
+        ...(commonNames && supportsNames ? { commonNames: true } : {}),
+      },
       signal,
     );
     return {
