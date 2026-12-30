@@ -2,9 +2,9 @@
 
 **Server:** faostat-mcp-server
 **Version:** 0.7.3
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0 (via the framework)
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0 (via the framework)
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -36,7 +36,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 - **Secrets in env vars only** — never hardcoded. (This server is keyless; there are no secrets to manage.)
 - **Carry the data-quality flag through.** Every FAOSTAT observation has a flag (`A`/`E`/`I`/`B`/`X`). Never drop it from output or `format()` — it's load-bearing for downstream rigor.
 - **Area aggregate exclusion is the default.** `faostat_query_observations` excludes area codes ≥ 5000 and curated rollups unless `include_aggregates: true` or explicit `area_codes` are supplied. This prevents area overlap; item groups, units, periods, and source estimates still require separate analytical choices.
-- **Item groups can overlap members.** `faostat_resolve_codes` marks verified groups `aggregate` in QCL, TCL, FBS (24 groups and totals), GLE (8 livestock groups) and RL (9 land-use groups). `kind: null` leaves membership unknown. Alias candidates belong only to the resolver. Keep automatic profile selection independent of them.
+- **Item groups can overlap members.** `faostat_resolve_codes` marks verified groups `aggregate` in QCL, QV (13 groups and totals), TCL (50 groups and totals), FBS (24 groups and totals), GLE (8 livestock groups), and RL (9 land-use groups). `kind: null` leaves membership unknown. Alias candidates belong only to the resolver. Keep automatic profile selection independent of them.
 - **Report release checkpoints only for ready domains.** `indexed_release` records FAO's `DateUpdate` from local status. Rows can come from different releases. Only the catalog compares the checkpoint with the live manifest.
 - **Close the loop on issues.** When implementing work tracked by a GitHub issue, comment on the issue with what landed and close it. Do both — a comment without a close leaves stale issues open; a close without a comment leaves no record of what shipped. The comment is for future readers — state the concrete changes, not the conversation that produced them.
 
@@ -395,11 +395,11 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run test:node` | Only the Node lane. Extra arguments go to Vitest (`bun run test:node tests/tools/x.test.ts`) |
 | `bun run start:stdio` | Production mode (stdio) |
 | `bun run start:http` | Production mode (HTTP) |
-| `bun run mirror:init` | One-time bootstrap — download and index the `FAOSTAT_DOMAINS` set into the local mirror. Idempotent, resumable per domain. Required before the data tools answer queries. |
-| `bun run mirror:refresh` | Re-sync updated domains, remove rows missing from the replacement file, and build missing or stale planner statistics. Retry refused leases and pre-claim SQLite contention within two minutes per domain. Continue after a skip or domain failure, list the two separately and exit 1. A failed initial manifest fetch or cancellation stops the run. On HTTP, `FAOSTAT_REFRESH_CRON` skips held leases immediately, logs other failures (including a one-hour domain timeout) and continues until shutdown. |
+| `bun run mirror:init` | One-time bootstrap — download and index the `FAOSTAT_DOMAINS` set into the local mirror. Idempotent, resumable per domain. Required before the data tools answer queries. Continues past domains missing from the manifest, lists them on stderr, and exits 1. |
+| `bun run mirror:refresh` | Re-sync updated domains, remove rows missing from the replacement file, and build missing or stale planner statistics. Retry refused leases and pre-claim SQLite contention within two minutes per domain. Continue after a skip, domain failure, or domain missing from the manifest, list all three separately on stderr and exit 1. A failed initial manifest fetch or cancellation stops the run. On HTTP, `FAOSTAT_REFRESH_CRON` skips held leases immediately, logs other failures (including a one-hour domain timeout) and continues until shutdown. |
 | `bun run mirror:verify` | Report per-domain sync status, local row counts, checkpoints, and shared dimension population. |
 | `bun run lint:mcp` | Validate MCP tool definitions against the spec (format-parity, schema shape, naming). Rule catalog: `api-linter` skill. |
-| `bun run lint:packaging` | Packaging surface checks — `package.json` author, registry/bundle env parity, npm launch shape, bundle exclusions, plugin manifests, and published `skills/` (run by devcheck). |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` author, registry/bundle env parity, npm launch shape, bundle exclusions, plugin manifests, published `skills/`, and one `@opentelemetry/api` version across the framework and OTel SDK (run by devcheck). |
 | `bun run changelog:build` | Regenerate `CHANGELOG.md` from `changelog/*.md` |
 | `bun run changelog:check` | Verify `CHANGELOG.md` is in sync (used by devcheck) |
 | `bun run bundle` | Build, pack, and clean a `.mcpb` for one-click Claude Desktop install |
@@ -468,7 +468,7 @@ import { canvasEnabled, stageObservations } from '@/services/canvas-staging.js';
 ## Checklist
 
 - [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`; no `.transform()` in `output`, though one in `input` lists as its input type)
-- [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
+- [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). Regex/length constraints: declare them plainly on a `readOnlyHint: true` tool, where the framework reads a refused `''` as unset; on a tool that writes, wrap the field in the `blankAsUnset` helper from `add-tool`.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
 - [ ] Handlers throw on failure — error factories or plain `Error`, no try/catch

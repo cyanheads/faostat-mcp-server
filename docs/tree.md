@@ -1,6 +1,6 @@
 # faostat-mcp-server - Directory Structure
 
-Generated on: 2026-12-14 22:47:53
+Generated on: 2026-12-30 07:24:48
 
 ```text
 faostat-mcp-server/
@@ -142,7 +142,6 @@ faostat-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   ├── test-node.ts
 │   └── tree.ts
@@ -202,6 +201,7 @@ faostat-mcp-server/
 │   │   ├── bundle-agent-docs.test.ts
 │   │   ├── bundle-manifest.test.ts
 │   │   ├── mirror-context.test.ts
+│   │   ├── mirror-init.test.ts
 │   │   ├── mirror-refresh.test.ts
 │   │   └── test-node.test.ts
 │   ├── services/
