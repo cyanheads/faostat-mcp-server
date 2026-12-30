@@ -504,7 +504,7 @@ describe('faostat_resolve_codes M49 codes (#65)', () => {
     expect(text).toContain(`> ${notice}`);
   });
 
-  it.each(['84a', '1234', '840.', '.5', ' 840', '840 ', '', '8-4', '+84', '١٢٣', '84.0a'])(
+  it.each(['84a', '1234', '840.', '.5', '8-4', '+84', '١٢٣', '84.0a'])(
     'rejects m49_code %j at argument validation',
     async (m49) => {
       const parse = (code: string) =>
@@ -521,6 +521,35 @@ describe('faostat_resolve_codes M49 codes (#65)', () => {
       expect(structured).toMatchObject({ error: { code: JsonRpcErrorCode.InvalidParams } });
     },
   );
+
+  it.each([' 840', '840 '])(
+    'trims padded m49_code %j on the wire while the bare schema still rejects it',
+    async (m49) => {
+      expect(
+        resolveCodesTool.input.safeParse({
+          domain: FIXTURE_DOMAIN,
+          dimension: 'area',
+          m49_code: m49,
+        }).success,
+      ).toBe(false);
+      const { result, structured } = await wire({ dimension: 'area', m49_code: m49 });
+      expect(result.isError).not.toBe(true);
+      expect(structured.matches.map((m) => m.code)).toEqual([231]);
+    },
+  );
+
+  it('reads blank m49_code "" as omitted on the wire while the bare schema still rejects it', async () => {
+    expect(
+      resolveCodesTool.input.safeParse({
+        domain: FIXTURE_DOMAIN,
+        dimension: 'area',
+        m49_code: '',
+      }).success,
+    ).toBe(false);
+    const { result, structured } = await wire({ dimension: 'area', m49_code: '' });
+    expect(result.isError).not.toBe(true);
+    expect(structured.totalMatches).toBeGreaterThan(1);
+  });
 
   it.each([
     { dimension: 'item', m49_code: '840' },
@@ -735,5 +764,228 @@ describe('faostat_resolve_codes limit above the 200 cap (#56)', () => {
       maximum: 200,
       default: 50,
     });
+  });
+});
+
+describe('faostat_resolve_codes input aliases and dimension normalization (#86)', () => {
+  let dir: string;
+  let mirror: FaostatMirror;
+  const callWire = (args: Record<string, unknown>, def: AnyToolDefinition = resolveCodesTool) =>
+    runToolContract(def, args);
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'faostat-resolve-aliases-'));
+    const { zip } = buildMidSizeDomainZip({ countryCount: 3 });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => chunkedResponse(zip, 1 << 16)),
+    );
+    mirror = initFaostatMirror({ dir, domains: [FIXTURE_DOMAIN] });
+    await mirror.runDomainSync(FIXTURE_DOMAIN, 'init', {
+      signal: new AbortController().signal,
+      dataset: fixtureDataset(),
+    });
+  });
+
+  afterAll(async () => {
+    await mirror.close();
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['area', 'area'],
+    ['areas', 'area'],
+    ['item', 'item'],
+    ['items', 'item'],
+    ['element', 'element'],
+    ['elements', 'element'],
+    ['ITEM', 'item'],
+    [' area ', 'area'],
+    ['Element', 'element'],
+    ['ITEMS', 'item'],
+    [' elements ', 'element'],
+    ['Areas', 'area'],
+    ['\tELEMENTS\n', 'element'],
+  ] as const)(
+    'accepts singular, plural, and trimmed/case-folded dimension %j as %s',
+    async (rawDimension, canonical) => {
+      const res = await runToolContract(resolveCodesTool, {
+        domain: FIXTURE_DOMAIN,
+        dimension: rawDimension,
+      });
+      expect(res.isError).not.toBe(true);
+      expect(res.structuredContent).toMatchObject({
+        domain: FIXTURE_DOMAIN,
+        dimension: canonical,
+      });
+      const text = res.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      expect(text).toContain(`${canonical} code(s) in ${FIXTURE_DOMAIN}`);
+    },
+  );
+
+  it.each(['domain_code', 'domainCode', 'DOMAIN_CODE'] as const)(
+    'resolves alias %s identically to domain on both surfaces',
+    async (alias) => {
+      const canonical = await callWire({
+        domain: FIXTURE_DOMAIN,
+        dimension: 'item',
+        query: 'wheat',
+      });
+      const aliased = await callWire({
+        [alias]: FIXTURE_DOMAIN,
+        dimension: 'items',
+        query: 'wheat',
+      });
+      expect(aliased.isError).not.toBe(true);
+      expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+      expect(aliased.content).toEqual(canonical.content);
+    },
+  );
+
+  it.each([
+    [
+      'alias alongside canonical target',
+      { domain_code: FIXTURE_DOMAIN, domain: 'TCL', dimension: 'item' },
+      'domain_code is an alias of domain; send one of them, not both.',
+    ],
+    [
+      'two spellings of the same alias',
+      { domain_code: FIXTURE_DOMAIN, domainCode: 'TCL', dimension: 'item' },
+      'domain',
+    ],
+  ] as const)('rejects %s with -32602 and alias collision hint', async (_label, args, hintPart) => {
+    const res = await callWire(args);
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: {
+          reason: 'invalid_arguments',
+          recovery: { hint: expect.stringContaining(hintPart) },
+        },
+      },
+    });
+    const text = res.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+    expect(text).toContain(hintPart);
+  });
+
+  it('preserves inputAliases, dimension plurals, and strict limits under withStrictCountInputs()', async () => {
+    const strict = withStrictCountInputs(resolveCodesTool);
+    const ok = await callWire(
+      {
+        domain_code: FIXTURE_DOMAIN,
+        dimension: 'items',
+        query: 'wheat',
+      },
+      strict,
+    );
+    expect(ok.isError).not.toBe(true);
+    expect(ok.structuredContent).toMatchObject({
+      domain: FIXTURE_DOMAIN,
+      dimension: 'item',
+    });
+    const overCap = await callWire(
+      {
+        domain_code: FIXTURE_DOMAIN,
+        dimension: 'items',
+        limit: 201,
+      },
+      strict,
+    );
+    expect(overCap.isError).toBe(true);
+    expect(overCap.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+    const collision = await callWire(
+      {
+        domain_code: FIXTURE_DOMAIN,
+        domain: 'TCL',
+        dimension: 'items',
+      },
+      strict,
+    );
+    expect(collision.isError).toBe(true);
+    expect(collision.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: {
+          recovery: {
+            hint: expect.stringContaining(
+              'domain_code is an alias of domain; send one of them, not both.',
+            ),
+          },
+        },
+      },
+    });
+  });
+
+  it.each([
+    ['itemss', 'itemss'],
+    ['empty string', ''],
+    ['whitespace', '   '],
+    ['number', 123],
+    ['null', null],
+  ] as const)('rejects invalid dimension (%s) with the enum error', async (_label, value) => {
+    const res = await callWire({
+      domain: FIXTURE_DOMAIN,
+      dimension: value,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        message: expect.stringContaining('expected one of "area"|"item"|"element"'),
+        data: { reason: 'invalid_arguments' },
+      },
+    });
+  });
+
+  it('rejects missing dimension with Missing required field and Provide dimension recovery', async () => {
+    const res = await callWire({ domain: FIXTURE_DOMAIN });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        message: expect.stringContaining('Missing required field'),
+        data: {
+          reason: 'invalid_arguments',
+          recovery: { hint: 'Provide dimension.' },
+        },
+      },
+    });
+    const text = res.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+    expect(text).toContain('Recovery: Provide dimension.');
+  });
+
+  it('advertises canonical dimension enum and strict root schema in default and strict modes', async () => {
+    for (const def of [resolveCodesTool, withStrictCountInputs(resolveCodesTool)]) {
+      const schema = z.toJSONSchema(def.input, { io: 'input', target: 'draft-2020-12' }) as {
+        additionalProperties?: boolean;
+        properties: Record<string, unknown>;
+        required?: string[];
+      };
+      expect(schema.additionalProperties).toBe(false);
+      expect(schema.required).toEqual(['domain', 'dimension']);
+      expect(schema.properties).not.toHaveProperty('domain_code');
+      expect(schema.properties.dimension).toEqual({
+        type: 'string',
+        enum: ['area', 'item', 'element'],
+        description:
+          'Which dimension to resolve: "area" (countries/regions), "item" (commodities), or "element" (metrics).',
+      });
+      const unknownKey = await runToolContract(def, {
+        domain: FIXTURE_DOMAIN,
+        dimension: 'item',
+        bogus_key: 1,
+      });
+      expect(unknownKey.isError).toBe(true);
+      expect(unknownKey.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.InvalidParams,
+          message: expect.stringContaining('Unrecognized key: "bogus_key"'),
+        },
+      });
+    }
   });
 });

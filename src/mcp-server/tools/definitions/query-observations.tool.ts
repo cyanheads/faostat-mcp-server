@@ -149,7 +149,7 @@ export const queryObservationsTool = tool('faostat_query_observations', {
       reason: 'canvas_not_found',
       code: JsonRpcErrorCode.NotFound,
       thrownBy: 'service',
-      when: 'A first page (offset 0) whose match exceeds limit stages with DataCanvas on, and canvas_id does not resolve to a live canvas — unknown, expired, or owned by another tenant. A page that holds the whole match, any offset above 0, and a server with DataCanvas off stage nothing and never consult canvas_id.',
+      when: 'A first page (offset 0) whose match exceeds limit stages with DataCanvas on, and canvas_id does not resolve to a live canvas — unknown, expired, evicted, or owned by another tenant. A page that holds the whole match, any offset above 0, and a server with DataCanvas off stage nothing and never consult canvas_id.',
       recovery:
         'Omit canvas_id to stage onto this session’s canvas, or pass a canvas_id returned within the 2-hour table TTL by an earlier faostat_query_observations / faostat_commodity_profile call.',
     },
@@ -180,6 +180,8 @@ export const queryObservationsTool = tool('faostat_query_observations', {
       recovery: 'Retry once the server is back up; this call did not complete.',
     },
   ],
+
+  inputAliases: { domain_code: 'domain' },
 
   input: z.object({
     domain: z

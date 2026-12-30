@@ -16,12 +16,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { type AnyToolDefinition, z } from '@cyanheads/mcp-ts-core';
 import { createCanvasService, type DataCanvas } from '@cyanheads/mcp-ts-core/canvas';
 import { parseConfig } from '@cyanheads/mcp-ts-core/config';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withStrictCountInputs } from '@/mcp-server/tools/count-input.js';
 import { dataframeDescribeTool } from '@/mcp-server/tools/definitions/dataframe-describe.tool.js';
 import { queryObservationsTool } from '@/mcp-server/tools/definitions/query-observations.tool.js';
 import { setCanvas } from '@/services/canvas-accessor.js';
@@ -119,6 +121,98 @@ describe('faostat_query_observations input validation (#12)', () => {
     expect(result.observations.every((o) => o.year === 2020)).toBe(true);
     expect(result.spilled).toBe(false);
     expect(result.truncated).toBe(false);
+  });
+
+  const callWire = (
+    args: Record<string, unknown>,
+    def: AnyToolDefinition = queryObservationsTool,
+  ) => runToolContract(def, args);
+
+  it.each(['domain_code', 'domainCode', 'DOMAIN_CODE'] as const)(
+    'resolves alias %s identically to domain on both surfaces (#86)',
+    async (alias) => {
+      const filters = {
+        item_codes: [15],
+        element_codes: [5510],
+        year_start: 2020,
+        year_end: 2020,
+      };
+      const canonical = await callWire({
+        domain: FIXTURE_DOMAIN,
+        ...filters,
+      });
+      const aliased = await callWire({
+        [alias]: FIXTURE_DOMAIN,
+        ...filters,
+      });
+      expect(aliased.isError).toBeFalsy();
+      expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+      expect(aliased.content).toEqual(canonical.content);
+    },
+  );
+
+  it('rejects domain_code alongside domain with -32602 and collision hint (#86)', async () => {
+    const wire = await callWire({
+      domain_code: FIXTURE_DOMAIN,
+      domain: 'TCL',
+    });
+    expect(wire.isError).toBe(true);
+    const hint = 'domain_code is an alias of domain; send one of them, not both.';
+    expect(wire.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: { reason: 'invalid_arguments', recovery: { hint: expect.stringContaining(hint) } },
+      },
+    });
+    expect(wire.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')).toContain(hint);
+  });
+
+  it('preserves domain_code alias, strict root, and strict limit under withStrictCountInputs() (#86)', async () => {
+    const strict = withStrictCountInputs(queryObservationsTool);
+    const ok = await callWire(
+      {
+        domain_code: FIXTURE_DOMAIN,
+        item_codes: [15],
+        element_codes: [5510],
+        year_start: 2020,
+        year_end: 2020,
+      },
+      strict,
+    );
+    expect(ok.isError).toBeFalsy();
+    expect(ok.structuredContent).toMatchObject({ domain: FIXTURE_DOMAIN });
+    const overCap = await callWire(
+      {
+        domain_code: FIXTURE_DOMAIN,
+        limit: 1001,
+      },
+      strict,
+    );
+    expect(overCap.isError).toBe(true);
+    expect(overCap.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+  });
+
+  it('keeps advertised schema strict and alias-free in default and strict modes (#86)', async () => {
+    for (const def of [queryObservationsTool, withStrictCountInputs(queryObservationsTool)]) {
+      const schema = z.toJSONSchema(def.input, { io: 'input', target: 'draft-2020-12' }) as {
+        additionalProperties?: boolean;
+        properties: Record<string, unknown>;
+        required?: string[];
+      };
+      expect(schema.additionalProperties).toBe(false);
+      expect(schema.required).toEqual(['domain']);
+      expect(schema.properties).not.toHaveProperty('domain_code');
+      const unknownKey = await runToolContract(def, { domain: FIXTURE_DOMAIN, bogus_key: 1 });
+      expect(unknownKey.isError).toBe(true);
+      expect(unknownKey.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.InvalidParams,
+          message: expect.stringContaining('Unrecognized key: "bogus_key"'),
+        },
+      });
+    }
   });
 });
 

@@ -27,6 +27,16 @@ const LIMIT = countInput({
   description: (cap) => `Matches to return on this page, at most ${cap} per call.`,
 });
 
+/** Canonical dimension names for singular and plural caller inputs (#86). */
+const DIMENSION_ALIASES: ReadonlyMap<string, 'area' | 'item' | 'element'> = new Map([
+  ['area', 'area'],
+  ['areas', 'area'],
+  ['item', 'item'],
+  ['items', 'item'],
+  ['element', 'element'],
+  ['elements', 'element'],
+]);
+
 /**
  * `m49_code` as FAO stores it: the integer part zero-padded to three digits, any
  * dotted extension kept as given (`40` → `040`, `2.03` → `002.03`). The input
@@ -128,6 +138,8 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
     },
   ],
 
+  inputAliases: { domain_code: 'domain' },
+
   input: z.object({
     domain: z
       .string()
@@ -136,7 +148,13 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
         'FAOSTAT domain code (e.g. "QCL"). Item and element resolution is scoped to the codes present in this domain\'s data; area code lists are shared across all indexed domains.',
       ),
     dimension: z
-      .enum(['area', 'item', 'element'])
+      .preprocess(
+        (value) =>
+          typeof value === 'string'
+            ? (DIMENSION_ALIASES.get(value.trim().toLowerCase()) ?? value)
+            : value,
+        z.enum(['area', 'item', 'element']),
+      )
       .describe(
         'Which dimension to resolve: "area" (countries/regions), "item" (commodities), or "element" (metrics).',
       ),
@@ -144,7 +162,7 @@ export const resolveCodesTool = tool('faostat_resolve_codes', {
       .string()
       .optional()
       .describe(
-        'FTS5 full-text prefix search against labels (e.g. "wheat", "import quantity"). Relevance-ranked hits come first. Whole common names can add candidates for areas and QCL/TCL items. When no area matches, whole labels also match ignoring case, punctuation and spacing. Quotes, parentheses, asterisks, and control characters separate words. Blank or "*" reads as omitted. Other values made only of quotes, parentheses, asterisks and whitespace fail invalid_query. Unread when code, code_text, or m49_code is given.',
+        'FTS5 full-text prefix search against labels (e.g. "wheat", "import quantity"). Relevance-ranked hits come first. Common names can add candidates for whole area queries and QCL/TCL item terms. When no area matches, whole labels also match ignoring case, punctuation and spacing. Quotes, parentheses, asterisks, and control characters separate words. Blank or "*" reads as omitted. Other values made only of quotes, parentheses, asterisks and whitespace fail invalid_query. Unread when code, code_text, or m49_code is given.',
       ),
     name_contains: z
       .string()

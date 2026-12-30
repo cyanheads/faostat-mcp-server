@@ -24,10 +24,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openSqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commodityProfileTool } from '@/mcp-server/tools/definitions/commodity-profile.tool.js';
 import { resolveCodesTool } from '@/mcp-server/tools/definitions/resolve-codes.tool.js';
+import { searchDimension } from '@/services/faostat-mirror/dimension-search.js';
+import { DIMENSIONS_DB_FILE } from '@/services/faostat-mirror/dimensions-store.js';
 import { type FaostatMirror, initFaostatMirror } from '@/services/faostat-mirror/index.js';
 import {
   buildDomainZip,
@@ -118,20 +121,55 @@ describe('faostat_resolve_codes common names', () => {
   const item = { dimension: 'item', domain: 'QCL' } as const;
   const elements = [{ code: 5510, name: 'Production' }];
   const beans = { code: 236, name: 'Soya beans' };
+  const soyaOil = { code: 237, name: 'Soya bean oil' };
+  const soyaCake = { code: 238, name: 'Cake of soya beans' };
+  const soyaSauce = { code: 239, name: 'Soya sauce' };
   const oil = { code: 271, name: 'Rapeseed or canola oil; crude' };
   const seed = { code: 270, name: 'Rape or colza seed' };
+  const rapeseedCake = { code: 272, name: 'Cake of rapeseed' };
+  const otherNuts = {
+    code: 234,
+    name: 'Other nuts (excluding wild edible nuts and groundnuts); in shell; n.e.c.',
+  };
   const nuts = { code: 242, name: 'Groundnuts; excluding shelled' };
+  const groundnutOil = { code: 244, name: 'Groundnut oil' };
+  const groundnutCake = { code: 245, name: 'Cake of groundnuts' };
+  const peanutButter = { code: 247, name: 'Peanut butter' };
+  const wheat = { code: 15, name: 'Wheat' };
+  const grapes = { code: 560, name: 'Grapes' };
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'faostat-common-names-'));
     mirror = await syncDomains(dir, {
-      QCL: { elements, items: [beans, oil, seed] },
-      TCL: { elements, items: [nuts, { code: 247, name: 'Peanut butter' }] },
+      QCL: { elements, items: [beans, soyaOil, oil, seed, wheat, grapes] },
+      TCL: {
+        elements,
+        items: [
+          beans,
+          soyaOil,
+          soyaCake,
+          soyaSauce,
+          otherNuts,
+          nuts,
+          groundnutOil,
+          groundnutCake,
+          peanutButter,
+          oil,
+          seed,
+          rapeseedCake,
+        ],
+      },
       FBS: { elements, items: [beans] },
+      QV: { elements, items: [beans] },
     });
     await mirror.dimensions.upsertAreas([
+      { area_code: 35, area: 'Cabo Verde', area_m49: '132', kind: 'country' },
+      { area_code: 128, area: 'China; Macao SAR', area_m49: '446', kind: 'country' },
+      { area_code: 176, area: 'Timor-Leste', area_m49: '626', kind: 'country' },
+      { area_code: 228, area: 'USSR', area_m49: '810', kind: 'country' },
       { area_code: 229, area: 'United Kingdom', area_m49: '826', kind: 'country' },
       { area_code: 230, area: 'Ukraine', area_m49: '804', kind: 'country' },
+      { area_code: 231, area: 'United States of America', area_m49: '840', kind: 'country' },
       { area_code: 237, area: 'Viet Nam', area_m49: '704', kind: 'country' },
     ]);
   });
@@ -143,36 +181,119 @@ describe('faostat_resolve_codes common names', () => {
   });
 
   it.each([
-    [area, 'Vietnam', 237, 'Viet Nam'],
-    [area, 'Vie.tnam', 237, 'Viet Nam'],
-    [area, 'u.K.', 229, 'United Kingdom'],
-    [item, 'SoYB\neAnS', 236, beans.name],
-    [item, 'soybean', 236, beans.name],
-    [item, 'canola', 270, seed.name],
-    [{ ...item, domain: 'tcl' }, 'peanut', 242, nuts.name],
+    [area, 'Vietnam', [], [{ code: 237, name: 'Viet Nam' }]],
+    [area, 'Vie.tnam', [], [{ code: 237, name: 'Viet Nam' }]],
+    [area, 'u.K.', [], [{ code: 229, name: 'United Kingdom' }]],
+    [area, 'US', [{ code: 228 }], [{ code: 231, name: 'United States of America' }]],
+    [area, 'us', [{ code: 228 }], [{ code: 231, name: 'United States of America' }]],
+    [area, 'US.', [{ code: 228 }], [{ code: 231, name: 'United States of America' }]],
+    [area, 'US\u0000', [{ code: 228 }], [{ code: 231, name: 'United States of America' }]],
+    [area, 'U.S.', [], [{ code: 231, name: 'United States of America' }]],
+    [area, 'U.S', [], [{ code: 231, name: 'United States of America' }]],
+    [area, 'Cape Verde', [], [{ code: 35, name: 'Cabo Verde' }]],
+    [area, 'Cape-Verde', [], [{ code: 35, name: 'Cabo Verde' }]],
+    [area, 'East Timor', [], [{ code: 176, name: 'Timor-Leste' }]],
+    [area, 'East-Timor', [], [{ code: 176, name: 'Timor-Leste' }]],
+    [area, 'Macau', [], [{ code: 128, name: 'China; Macao SAR' }]],
+    [item, 'SoYBeAnS\n', [], [beans, soyaOil]],
+    [item, 'SoYBeAnS\nOiL', [], [soyaOil]],
+    [item, 'soybean', [], [beans, soyaOil]],
+    [item, 'soybeans', [], [beans, soyaOil]],
+    [item, 'soybean oil', [], [soyaOil]],
+    [item, 'soybean, oil', [], [soyaOil]],
+    [item, 'soybean; oil', [], [soyaOil]],
+    [item, 'soybeans oil', [], [soyaOil]],
+    [item, 'soybean soya', [], [beans, soyaOil]],
+    [item, 'rapeseed', [oil], [seed]],
+    [item, 'canola', [oil], [seed]],
+    [item, 'canola,', [oil], [seed]],
+    [item, 'canola seed', [], [seed]],
+    [item, 'rapeseed seed', [], [seed]],
+    [{ ...item, domain: 'tcl' }, 'soybean', [], [beans, soyaSauce, soyaOil, soyaCake]],
+    [{ ...item, domain: 'tcl' }, 'soybeans', [], [beans, soyaSauce, soyaOil, soyaCake]],
+    [{ ...item, domain: 'tcl' }, 'soybean oil', [], [soyaOil]],
+    [{ ...item, domain: 'tcl' }, 'soybean cake', [], [soyaCake]],
+    [{ ...item, domain: 'tcl' }, 'soybean sauce', [], [soyaSauce]],
+    [
+      { ...item, domain: 'tcl' },
+      'peanut',
+      [peanutButter],
+      [groundnutOil, nuts, groundnutCake, otherNuts],
+    ],
+    [{ ...item, domain: 'tcl' }, 'peanuts', [], [groundnutOil, nuts, groundnutCake, otherNuts]],
+    [{ ...item, domain: 'tcl' }, 'peanuts,', [], [groundnutOil, nuts, groundnutCake, otherNuts]],
+    [{ ...item, domain: 'tcl' }, 'peanut oil', [], [groundnutOil]],
+    [{ ...item, domain: 'tcl' }, 'peanut-oil', [], [groundnutOil]],
+    [{ ...item, domain: 'tcl' }, 'peanuts oil', [], [groundnutOil]],
+    [{ ...item, domain: 'tcl' }, 'peanut cake', [], [groundnutCake]],
+    [{ ...item, domain: 'tcl' }, 'peanut; cake', [], [groundnutCake]],
+    [{ ...item, domain: 'tcl' }, 'peanuts cake', [], [groundnutCake]],
+    [{ ...item, domain: 'tcl' }, 'rapeseed', [rapeseedCake, oil], [seed]],
+    [{ ...item, domain: 'tcl' }, 'canola', [oil], [rapeseedCake, seed]],
+    [{ ...item, domain: 'tcl' }, 'canola cake', [], [rapeseedCake]],
+    [{ ...item, domain: 'tcl' }, 'canola seed', [], [seed]],
   ] as const)(
-    'names the added candidate for %j %s on both surfaces',
-    async (scope, query, code, name) => {
+    'names the added candidates for %j %j on both surfaces',
+    async (scope, query, ranked, added) => {
       const wire = await runToolContract(resolveCodesTool, { ...scope, query, limit: 201 });
-      const ranked = query === 'canola' ? [oil] : query === 'peanut' ? [{ code: 247 }] : [];
+      const addedText = added.map(({ name, code }) => `${name} (${code})`).join(', ');
+      const expectedNotice = `Added candidates for query ${JSON.stringify(query)}: ${addedText}.`;
       expect(wire.structuredContent).toMatchObject({
-        matches: [...ranked, { code, name }],
-        totalMatches: ranked.length + 1,
+        matches: [...ranked, ...added],
+        totalMatches: ranked.length + added.length,
         truncated: false,
-        notice: expect.stringContaining(
-          `Added candidates for query ${JSON.stringify(query)}: ${name} (${code})`,
-        ),
+        notice: expect.stringContaining(expectedNotice),
       });
       const text = wire.content
         .map((block) => (block.type === 'text' ? block.text : ''))
         .join('\n');
-      expect(text).toContain(`**${code}** — ${name}`);
-      expect(text).toContain(
-        `Added candidates for query ${JSON.stringify(query)}: ${name} (${code})`,
-      );
+      for (const { code, name } of added) expect(text).toContain(`**${code}** — ${name}`);
+      expect(text).toContain(expectedNotice);
       expect(text).toContain('200');
+      expect((wire.structuredContent as { notice: string }).notice).not.toMatch(/\p{Cc}/u);
     },
   );
+
+  it('pages multi-candidate item synonym results with exact totals and full notice on every page', async () => {
+    const input = { ...item, domain: 'TCL', query: 'canola', limit: 1 };
+    const expectedAdded =
+      'Added candidates for query "canola": Cake of rapeseed (272), Rape or colza seed (270).';
+    for (const [offset, code] of [271, 272, 270, undefined].entries()) {
+      const wire = await runToolContract(resolveCodesTool, { ...input, offset });
+      expect(wire.structuredContent).toMatchObject({
+        matches: code ? [{ code }] : [],
+        totalMatches: 3,
+        truncated: offset < 2,
+        notice: expect.stringContaining(expectedAdded),
+      });
+      if (offset < 2) expect(wire.structuredContent).toHaveProperty('nextOffset', offset + 1);
+      else expect(wire.structuredContent).not.toHaveProperty('nextOffset');
+      const text = wire.content
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('\n');
+      expect(text).toContain(expectedAdded);
+      expect(text).toContain(code ? `**${code}**` : 'Offset 3 is past the 3');
+    }
+  });
+
+  it('carries item_code_text in candidates when an alphanumeric item matches a synonym', async () => {
+    await mirror.dimensions.upsertItems([
+      { item_code: null, item_code_text: '210400F', item: 'Soya protein', cpc_code: null },
+    ]);
+    const handle = await openSqliteHandle(join(dir, DIMENSIONS_DB_FILE));
+    try {
+      const res = searchDimension(handle, 'item', {
+        query: 'soybean protein',
+        commonNames: true,
+        domainCodes: ['210400F', 236],
+        limit: 10,
+      });
+      expect(res.total).toBe(1);
+      expect(res.candidates).toEqual([{ code: '210400F', name: 'Soya protein' }]);
+    } finally {
+      handle.close();
+    }
+  });
 
   it('appends a missing target once before paging, even when the first page is full', async () => {
     const input = { ...area, query: 'UK', limit: 1 };
@@ -203,20 +324,36 @@ describe('faostat_resolve_codes common names', () => {
     for (const [scope, query, code] of [
       [area, 'Viet-Nam', 237],
       [area, 'u. K.', 229],
+      [area, 'u. s.', 231],
+      [area, 'Macao', 128],
       [item, 'SoY\nBeAnS', 236],
+      [item, 'wheat', 15],
+      [item, 'grapes', 560],
+      [{ ...item, domain: 'TCL' }, 'peanut butter', 247],
+      [{ ...item, domain: 'TCL' }, 'rapeseed oil', 271],
+      [{ ...item, domain: 'TCL' }, 'canola oil', 271],
+      [{ ...item, domain: 'TCL' }, 'rapeseed cake', 272],
+      [{ ...item, domain: 'TCL' }, 'groundnut oil', 244],
+      [{ ...item, domain: 'TCL' }, 'rape seed', 270],
     ] as const) {
       const natural = await resolve({ ...scope, query });
       expect(natural.result.matches).toMatchObject([{ code }]);
       expect(natural.enrichment.notice).toBeUndefined();
     }
+    const soy = await resolve({ ...item, query: 'soy' });
+    expect(soy.result.matches.map((m) => m.code)).toEqual([236, 237]);
+    expect(soy.enrichment.notice).toBeUndefined();
     for (const input of [
       { ...area, query: 'Turkey' },
       { ...area, name_contains: 'Vietnam' },
+      { ...item, query: 'SoYB\neAnS' },
       { ...item, query: 'soybea' },
       { ...item, query: 'soybean cake' },
       { ...item, query: 'soy.bean' },
       { ...item, query: 'peanut' },
+      { ...item, domain: 'TCL', query: 'peanuts butter' },
       { ...item, query: 'soybean', domain: 'FBS' },
+      { ...item, query: 'soybean', domain: 'QV' },
       { ...item, query: 'soybean', dimension: 'element' },
     ] as const) {
       const wire = await runToolContract(resolveCodesTool, input);

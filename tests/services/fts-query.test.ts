@@ -389,6 +389,19 @@ describe('long queries return the single-statement answer', () => {
       ),
     ).toEqual([60]);
   });
+
+  it('expands synonym tokens across 64-term batches in a long query (#83)', () => {
+    const query = [...spellings('colza', 100), 'canola', 'rapeseed', 'seed'].join(' ');
+    const result = searchDimension(raw, 'item', {
+      query,
+      commonNames: true,
+      domainCodes: [15, 270],
+      limit: 50,
+    });
+    expect(result.total).toBe(1);
+    expect(result.rows.map((row) => row.item_code)).toEqual([270]);
+    expect(result.candidates).toEqual([{ code: 270, name: 'Rape or colza seed' }]);
+  });
 });
 
 /** Smallest timed input; each case doubles from here across a 64-fold span. */
@@ -456,6 +469,16 @@ const TEXT_SHAPES: ((chars: number) => string)[] = [
   (chars) => `${'(  \r\n'.repeat(chars / 5)})`,
 ];
 
+/** {@link SHAPES} plus synonym-token and line-break shapes for common-name expansion (#83). */
+const SYNONYM_SHAPES: ((chars: number) => string)[] = [
+  ...SHAPES,
+  (chars) => 'soybean '.repeat(chars / 8),
+  (chars) => 'soybean, oil; '.repeat(chars / 14),
+  (chars) => `canola ${wordsOf(chars, (i) => spelling('colza', i))}`,
+  (chars) => `peanuts ${wordsOf(chars, (i) => `zq${i.toString(36)}`)}`,
+  (chars) => `${'soybeans\r\ncanola '.repeat(chars / 17)}seed`,
+];
+
 /** Per-character CPU ceiling (µs) for one resolve call at any timed size, either runtime. */
 const RESOLVE_MICROS_PER_CHAR = 3;
 
@@ -465,6 +488,18 @@ describe('search time is linear in the query length', () => {
     async (_case, shape) => {
       await expectLinearCpu(
         (query) => searchDimension(raw, 'item', { query, limit: 50 }),
+        shape,
+        RESOLVE_MICROS_PER_CHAR,
+      );
+    },
+    0,
+  );
+
+  it.each(SYNONYM_SHAPES.map((shape, i) => [i + 1, shape] as const))(
+    'resolve with commonNames synonym expansion, case %i',
+    async (_case, shape) => {
+      await expectLinearCpu(
+        (query) => searchDimension(raw, 'item', { query, commonNames: true, limit: 50 }),
         shape,
         RESOLVE_MICROS_PER_CHAR,
       );

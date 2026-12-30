@@ -39,7 +39,7 @@ export interface DimensionSearchOptions {
 /** Search page and exact total before pagination. */
 export interface DimensionSearchResult {
   /** Additional candidates across the entire result, including those outside this page. */
-  candidates?: { code: number; name: string }[];
+  candidates?: { code: number | string; name: string }[];
   rows: Record<string, unknown>[];
   total: number;
 }
@@ -50,27 +50,55 @@ const AREA_ALIASES = new Map([
   ['ivorycoast', 107],
   ['southkorea', 117],
   ['northkorea', 116],
+  ['us', 231],
   ['usa', 231],
-  ['u.s.a', 231],
-  ['u.s.a.', 231],
   ['uk', 229],
-  ['u.k', 229],
-  ['u.k.', 229],
   ['czechrepublic', 167],
   ['burma', 28],
   ['swaziland', 209],
+  ['capeverde', 35],
+  ['easttimor', 176],
+  ['macau', 128],
 ]);
 
-const ITEM_ALIASES = new Map([
-  ['soybean', 236],
-  ['soybeans', 236],
-  ['peanut', 242],
-  ['canola', 270],
+/**
+ * Per-token item synonyms expanded for QCL/TCL discovery (#83). Singular
+ * `groundnut` covers both `244 Groundnut oil` and plural `Groundnuts*` items
+ * under FTS5 prefix matching (`"groundnut"*`).
+ */
+const ITEM_SYNONYMS = new Map([
+  ['soybean', 'soya'],
+  ['soybeans', 'soya'],
+  ['peanut', 'groundnut'],
+  ['peanuts', 'groundnut'],
+  ['rapeseed', 'rape'],
+  ['canola', 'rape'],
 ]);
 
-/** Punctuation is insignificant only when comparing entire stored area labels. */
+/**
+ * Expand known item-synonym words inside each search token (preserving
+ * punctuation boundaries the same way FTS5 `unicode61` tokenizes them) and
+ * deduplicate in first-seen order. Returns undefined when no word changes so
+ * ordinary queries skip a second FTS pass.
+ */
+function expandItemTokens(tokens: readonly string[]): string[] | undefined {
+  let changed = false;
+  const expanded = new Set<string>();
+  for (const token of tokens) {
+    const next = token.replace(/[^\p{P}]+/gu, (part) => {
+      const replacement = ITEM_SYNONYMS.get(part);
+      if (replacement === undefined) return part;
+      changed = true;
+      return replacement;
+    });
+    expanded.add(next);
+  }
+  return changed ? [...expanded] : undefined;
+}
+
+/** Fold whole area labels and queries by dropping whitespace, punctuation, and control chars. */
 function foldedArea(label: string): string {
-  return label.toLowerCase().replace(/[\s\p{P}]/gu, '');
+  return label.toLowerCase().replace(/[\s\p{P}\p{Cc}]/gu, '');
 }
 
 /**
@@ -96,14 +124,14 @@ function searchTokens(query: string): string[] {
 const FTS_GROUP_TERMS = 64;
 
 /**
- * Escape a query for FTS5 MATCH: each search token wrapped in double quotes (so
+ * Escape search tokens for FTS5 MATCH: each token wrapped in double quotes (so
  * punctuation in the term is treated literally) with `*` appended for prefix
  * matching, in groups of at most {@link FTS_GROUP_TERMS} terms, each group one MATCH
  * string. A row matches the query when it matches every group. Empty when no token
  * survives: such a search matches nothing.
  */
-function toFtsMatchGroups(query: string): string[] {
-  const terms = searchTokens(query).map((t) => `"${t}"*`);
+function toFtsMatchGroups(tokens: readonly string[]): string[] {
+  const terms = tokens.map((t) => `"${t}"*`);
   const groups: string[] = [];
   for (let i = 0; i < terms.length; i += FTS_GROUP_TERMS)
     groups.push(terms.slice(i, i + FTS_GROUP_TERMS).join(' '));
@@ -158,6 +186,11 @@ export function searchDimension(
   const codeColumn = dimension === 'item' ? 'COALESCE(item_code, item_code_text)' : cfg.codeColumn;
   const { domainCodes, offset = 0 } = opts;
   const scope = domainCodes && new Set(domainCodes);
+  const rowCode = (row: Record<string, unknown>): number | string => {
+    const value = row[cfg.codeColumn];
+    return value != null ? Number(value) : String(row.item_code_text);
+  };
+  const inScope = (row: Record<string, unknown>): boolean => !scope || scope.has(rowCode(row));
   if (opts.preferExact && opts.query) {
     // FAO code lists write `;` where observation rows and most callers write `,`
     // (`Peas; dry` beside `Peas, dry`), so the comparison folds one into the other.
@@ -174,11 +207,7 @@ export function searchDimension(
     const exact = h
       .prepare<Record<string, unknown>>(`SELECT * FROM ${cfg.table} ORDER BY ${codeColumn}`)
       .all()
-      .filter(
-        (row) =>
-          (!scope || scope.has((row[cfg.codeColumn] ?? row.item_code_text) as number | string)) &&
-          normalize(String(row[cfg.labelColumn])) === query,
-      );
+      .filter((row) => inScope(row) && normalize(String(row[cfg.labelColumn])) === query);
     if (exact.length > 0) {
       return {
         rows: exact.slice(offset, offset + opts.limit),
@@ -205,32 +234,35 @@ export function searchDimension(
   const byRowid = h.prepare<Record<string, unknown>>(
     `SELECT * FROM ${cfg.table} WHERE ${dimension === 'item' ? 'id' : cfg.codeColumn} = ?`,
   );
-  const ranked = ftsRowids(h, cfg.ftsTable, toFtsMatchGroups(opts.query))
+  const tokens = searchTokens(opts.query);
+  const naturalRowids = ftsRowids(h, cfg.ftsTable, toFtsMatchGroups(tokens));
+  const ranked = naturalRowids
     .map((rowid) => byRowid.get(rowid))
-    .filter((r): r is Record<string, unknown> => r !== undefined)
-    .filter((r) => !scope || scope.has((r[cfg.codeColumn] ?? r.item_code_text) as number | string));
+    .filter((r) => r !== undefined)
+    .filter(inScope);
   const rankedCount = ranked.length;
-  if (opts.commonNames && dimension !== 'element') {
-    if (dimension === 'area' && rankedCount === 0) {
-      const folded = foldedArea(opts.query);
-      if (folded) {
-        const areas = h.prepare<{ area: string }>('SELECT * FROM areas ORDER BY area_code').all();
-        for (const row of areas) {
-          if (foldedArea(row.area) === folded) ranked.push(row);
-        }
+  if (opts.commonNames && dimension === 'area') {
+    const folded = foldedArea(opts.query);
+    if (rankedCount === 0 && folded) {
+      const areas = h.prepare<{ area: string }>('SELECT * FROM areas ORDER BY area_code').all();
+      for (const row of areas) {
+        if (foldedArea(row.area) === folded) ranked.push(row);
       }
     }
-    const aliases = dimension === 'area' ? AREA_ALIASES : ITEM_ALIASES;
-    const code = aliases.get(opts.query.toLowerCase().replace(/\s/gu, ''));
-    if (
-      code !== undefined &&
-      (dimension === 'area' || scope?.has(code)) &&
-      !ranked.some((row) => row[cfg.codeColumn] === code)
-    ) {
-      const target = h
-        .prepare<Record<string, unknown>>(`SELECT * FROM ${cfg.table} WHERE ${cfg.codeColumn} = ?`)
-        .get(code);
+    const code = AREA_ALIASES.get(folded);
+    if (code !== undefined && !ranked.some((row) => row[cfg.codeColumn] === code)) {
+      const target = byRowid.get(code);
       if (target) ranked.push(target);
+    }
+  } else if (opts.commonNames && dimension === 'item') {
+    const expanded = expandItemTokens(tokens);
+    if (expanded) {
+      const seenRowids = new Set(naturalRowids);
+      for (const rowid of ftsRowids(h, cfg.ftsTable, toFtsMatchGroups(expanded))) {
+        if (seenRowids.has(rowid)) continue;
+        const row = byRowid.get(rowid);
+        if (row && inScope(row)) ranked.push(row);
+      }
     }
   }
   const page: DimensionSearchResult = {
@@ -239,7 +271,7 @@ export function searchDimension(
   };
   if (ranked.length > rankedCount) {
     page.candidates = ranked.slice(rankedCount).map((row) => ({
-      code: Number(row[cfg.codeColumn]),
+      code: rowCode(row),
       name: String(row[cfg.labelColumn]),
     }));
   }

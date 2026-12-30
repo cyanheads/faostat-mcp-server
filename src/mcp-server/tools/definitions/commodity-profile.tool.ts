@@ -245,7 +245,7 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
       reason: 'canvas_not_found',
       code: JsonRpcErrorCode.NotFound,
       thrownBy: 'service',
-      when: 'DataCanvas is enabled and canvas_id does not resolve to a live canvas — unknown, expired, or owned by another tenant.',
+      when: 'DataCanvas is enabled and canvas_id does not resolve to a live canvas — unknown, expired, evicted, or owned by another tenant.',
       recovery:
         'Omit canvas_id to stage onto this session’s canvas, or pass a canvas_id returned within the 2-hour table TTL by an earlier faostat_query_observations / faostat_commodity_profile call.',
     },
@@ -269,6 +269,8 @@ export const commodityProfileTool = tool('faostat_commodity_profile', {
       recovery: 'Retry once the server is back up; this call did not complete.',
     },
   ],
+
+  inputAliases: { commodity: 'item_query' },
 
   input: z.object({
     item_code: z

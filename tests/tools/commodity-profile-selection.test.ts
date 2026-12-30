@@ -737,3 +737,104 @@ describe('trade item selection (#66)', () => {
     });
   });
 });
+
+describe('input aliases (#86)', () => {
+  it.each(['commodity', 'Commodity', 'COMMODITY'] as const)(
+    'resolves alias %s identically to item_query on both surfaces',
+    async (alias) => {
+      const canonical = await call({ item_query: 'Whole milk' });
+      const aliased = await call({ [alias]: 'Whole milk' });
+      expect(aliased.isError).toBeFalsy();
+      expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+      expect(aliased.content).toEqual(canonical.content);
+    },
+  );
+
+  it('rejects commodity alongside item_query with -32602 and collision hint', async () => {
+    const wire = await call({ commodity: 'Whole milk', item_query: 'Milk' });
+    expect(wire.isError).toBe(true);
+    const hint = 'commodity is an alias of item_query; send one of them, not both.';
+    expect(wire.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: { reason: 'invalid_arguments', recovery: { hint: expect.stringContaining(hint) } },
+      },
+    });
+    expect(text(wire)).toContain(hint);
+  });
+
+  it('keeps item_code precedence when commodity is supplied beside item_code', async () => {
+    const canonical = await call({ item_code: 100, item_query: 'unrelated' });
+    const aliased = await call({ item_code: 100, commodity: 'unrelated' });
+    expect(aliased.isError).toBeFalsy();
+    expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+    expect(aliased.content).toEqual(canonical.content);
+  });
+
+  it.each([
+    ['item_query', 'empty string', ''],
+    ['item_query', 'null', null],
+    ['commodity', 'empty string', ''],
+    ['commodity', 'null', null],
+  ] as const)('treats %s %s as absent (missing_item)', async (field, _label, value) => {
+    const wire = await call({ [field]: value });
+    expect(wire.isError).toBe(true);
+    expect(wire.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: { reason: 'missing_item' },
+      },
+    });
+  });
+
+  it('preserves commodity alias, strict root, and strict top_n under withStrictCountInputs()', async () => {
+    const strict = withStrictCountInputs(commodityProfileTool);
+    const ok = await runToolContract(strict, { commodity: 'Whole milk' });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.structuredContent).toMatchObject({
+      item_query: 'Whole milk',
+      resolved_items: [{ code: 207, name: 'Whole milk' }],
+    });
+    const overCap = await runToolContract(strict, { commodity: 'Whole milk', top_n: 51 });
+    expect(overCap.isError).toBe(true);
+    expect(overCap.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+    const collision = await runToolContract(strict, {
+      commodity: 'Whole milk',
+      item_query: 'Milk',
+    });
+    expect(collision.isError).toBe(true);
+    expect(collision.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.InvalidParams,
+        data: {
+          recovery: {
+            hint: expect.stringContaining(
+              'commodity is an alias of item_query; send one of them, not both.',
+            ),
+          },
+        },
+      },
+    });
+  });
+
+  it('keeps advertised schema strict and alias-free in default and strict modes', async () => {
+    for (const def of [commodityProfileTool, withStrictCountInputs(commodityProfileTool)]) {
+      const schema = z.toJSONSchema(def.input, { io: 'input', target: 'draft-2020-12' }) as {
+        additionalProperties?: boolean;
+        properties: Record<string, unknown>;
+      };
+      expect(schema.additionalProperties).toBe(false);
+      expect(schema.properties).not.toHaveProperty('commodity');
+      const unknownKey = await runToolContract(def, { item_code: 100, bogus_key: 1 });
+      expect(unknownKey.isError).toBe(true);
+      expect(unknownKey.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.InvalidParams,
+          message: expect.stringContaining('Unrecognized key: "bogus_key"'),
+        },
+      });
+    }
+  });
+});
