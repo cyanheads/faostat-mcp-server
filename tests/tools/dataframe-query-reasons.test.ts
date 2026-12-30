@@ -24,16 +24,20 @@
  */
 
 import { type AnyToolDefinition, z } from '@cyanheads/mcp-ts-core';
-import { createCanvasService, type DataCanvas } from '@cyanheads/mcp-ts-core/canvas';
+import {
+  createCanvasService,
+  type DataCanvas,
+  DUCKDB_ERROR_REASONS,
+} from '@cyanheads/mcp-ts-core/canvas';
 import { parseConfig } from '@cyanheads/mcp-ts-core/config';
-import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { databaseError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import {
   createMockContext,
   getEnrichment,
   type MockContextLogger,
   runToolContract,
 } from '@cyanheads/mcp-ts-core/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withStrictCountInputs } from '@/mcp-server/tools/count-input.js';
 import {
   dataframeQueryRegistration,
@@ -104,6 +108,7 @@ describe('faostat_dataframe_query error-contract reasons', () => {
       'canvas_not_found',
       'invalid_sql',
       'missing_table',
+      'query_out_of_memory',
       'system_catalog_access',
     ]);
   });
@@ -235,6 +240,59 @@ describe('faostat_dataframe_query error-contract reasons', () => {
       expect(structured.rows).toHaveLength(5);
       expect(structured.rows?.[0]).toMatchObject({ label: 'duckdb_tables' });
     });
+
+    it('as a string source to histogram() or histogram_values() is refused as system_catalog_access', async () => {
+      for (const fn of ['histogram', 'histogram_values']) {
+        const refused = await contract(
+          `SELECT * FROM ${fn}('duckdb_tables', table_name) WHERE false`,
+        );
+        expect(refused.structured.error).toMatchObject({
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'system_catalog_access', recovery: { hint: declared } },
+        });
+      }
+    });
+  });
+
+  it('preserves query_out_of_memory as a retryable DatabaseError instead of remapping to invalid_sql', async () => {
+    const canvasId = await ctx.state.get<string>('canvas-id');
+    if (!canvasId || !ctx.tenantId) throw new Error('Expected a staged session canvas');
+    const instance = await canvas.acquire(canvasId, ctx);
+    const spy = vi.spyOn(canvas, 'acquire').mockResolvedValueOnce(
+      Object.assign(Object.create(Object.getPrototypeOf(instance)), instance, {
+        query: vi.fn().mockRejectedValueOnce(
+          databaseError('Out of Memory Error: failed to allocate data', {
+            reason: DUCKDB_ERROR_REASONS.queryOutOfMemory,
+          }),
+        ),
+      }),
+    );
+    try {
+      const declared = dataframeQueryTool.errors?.find(
+        (e) => e.reason === 'query_out_of_memory',
+      )?.recovery;
+      const wire = await runToolContract(
+        dataframeQueryTool,
+        { sql: `SELECT * FROM ${tableName}`, canvas_id: canvasId },
+        { context: { tenantId: ctx.tenantId } },
+      );
+      expect(wire.isError).toBe(true);
+      expect(wire.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.DatabaseError,
+          data: {
+            reason: 'query_out_of_memory',
+            retryable: true,
+            recovery: { hint: declared },
+          },
+        },
+      });
+      const text = wire.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      expect(text).toContain('query_out_of_memory');
+      expect(text).toContain(declared!);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('keeps missing_table for an unknown faostat_ table', async () => {

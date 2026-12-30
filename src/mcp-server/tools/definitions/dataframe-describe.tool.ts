@@ -68,9 +68,9 @@ export const dataframeDescribeTool = tool('faostat_dataframe_describe', {
       reason: 'canvas_not_found',
       code: JsonRpcErrorCode.NotFound,
       thrownBy: 'service',
-      when: 'An explicit canvas_id does not resolve to a live canvas — unknown, expired, or owned by another tenant.',
+      when: 'An explicit canvas_id does not resolve to a live canvas — unknown, expired, evicted, or owned by another tenant.',
       recovery:
-        'Verify the canvas_id was returned by a prior faostat_query_observations / faostat_commodity_profile call, or omit canvas_id to fall back to the shared session canvas.',
+        'Re-run faostat_query_observations or faostat_commodity_profile to stage the data again, or omit canvas_id to use the shared session canvas.',
     },
     {
       reason: 'missing_table',

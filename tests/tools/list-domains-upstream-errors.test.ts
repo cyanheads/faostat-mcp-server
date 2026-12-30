@@ -83,7 +83,11 @@ describe('faostat_list_domains when the bulk host refuses the manifest (#28)', (
     expect(error.code).toBe(JsonRpcErrorCode.ServiceUnavailable);
     expect(error.message).toMatch(/failed after 4 attempts/);
     expect(error.data).not.toHaveProperty('url');
-    expect(error.data).not.toHaveProperty('recovery');
+    // The framework attaches a generic retry hint for transient upstream failures;
+    // it must not tell the caller to change FAOSTAT_BULK_BASE_URL.
+    const hint = (error.data.recovery as { hint?: string } | undefined)?.hint ?? '';
+    expect(hint).toMatch(/repeat|retry/i);
+    expect(hint).not.toContain('FAOSTAT_BULK_BASE_URL');
     expect(text).not.toContain('FAOSTAT_BULK_BASE_URL');
   });
 });

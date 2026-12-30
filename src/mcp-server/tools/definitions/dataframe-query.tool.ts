@@ -63,9 +63,9 @@ export function dataframeQueryRegistration(rowLimitCap: number) {
         reason: 'canvas_not_found',
         code: JsonRpcErrorCode.NotFound,
         thrownBy: 'service',
-        when: 'An explicit canvas_id does not resolve to a live canvas — unknown, expired, or owned by another tenant.',
+        when: 'An explicit canvas_id does not resolve to a live canvas — unknown, expired, evicted, or owned by another tenant.',
         recovery:
-          'Verify the canvas_id was returned by a prior faostat_query_observations / faostat_commodity_profile call, or omit canvas_id to fall back to the shared session canvas.',
+          'Re-run faostat_query_observations or faostat_commodity_profile to stage the data again, or omit canvas_id to use the shared session canvas.',
       },
       {
         reason: 'missing_table',
@@ -79,7 +79,7 @@ export function dataframeQueryRegistration(rowLimitCap: number) {
         reason: 'system_catalog_access',
         code: JsonRpcErrorCode.ValidationError,
         thrownBy: 'service',
-        when: 'The SQL uses a system catalog or a name spelled like a DuckDB internal metadata view (such as duckdb_tables or pg_tables) anywhere as an identifier: a table reference, a column alias (bare, double-quoted, or upper-case), a CTE name, or a table alias. The same spelling inside a string literal is allowed.',
+        when: 'The SQL uses a system catalog or a name spelled like a DuckDB internal metadata view (such as duckdb_tables or pg_tables) anywhere as an identifier — a table reference, a column alias (bare, double-quoted, or upper-case), a CTE name, or a table alias — or as the source argument of histogram() or histogram_values(). The same spelling inside other string literals is allowed.',
         recovery:
           'Query only faostat_<id> tables, listed by faostat_dataframe_describe, and rename any column alias, CTE, or table alias spelled like a system catalog or metadata view, such as duckdb_tables or pg_tables.',
       },
@@ -90,6 +90,15 @@ export function dataframeQueryRegistration(rowLimitCap: number) {
         when: 'The SQL has a syntax or execution error, or is not a single read-only SELECT.',
         recovery:
           'Use one read-only SELECT and verify column/table names against faostat_dataframe_describe.',
+      },
+      {
+        reason: 'query_out_of_memory',
+        code: JsonRpcErrorCode.DatabaseError,
+        thrownBy: 'service',
+        retryable: true,
+        when: 'DuckDB ran out of memory checking or running the query within the canvas memory limit. The canvas and its staged tables remain usable.',
+        recovery:
+          'Filter rows before unnesting or aggregating, select fewer or narrower columns, or aggregate in stages. Concurrent queries share the canvas memory, so a small query may only need a retry. If it still does not fit, ask the operator to raise CANVAS_DEFAULT_MEMORY_LIMIT_MB.',
       },
     ],
 

@@ -443,13 +443,19 @@ const INVALID_SQL_GATE_REASONS = new Set<string>([
  * The DuckDB engine's own caller-side rejections, which the framework classifies as
  * `ValidationError` with one of these reasons rather than as a gate rejection: SQL the
  * engine could not parse, a write it refused, and a gated SELECT that prepared cleanly
- * and then failed on the staged data (a cast a row's value cannot satisfy). All three
- * are what `faostat_dataframe_query` advertises as `invalid_sql` — "a syntax or
- * execution error, or not a single read-only SELECT" — so they are folded into the
- * same remap. Without it they reach the client carrying a `data.reason` the tool's
- * `errors[]` never declared, which is the failure the gate remap above exists to stop.
+ * and then failed on the staged data (a cast a row's value cannot satisfy). These are
+ * what `faostat_dataframe_query` advertises as `invalid_sql` — "a syntax or execution
+ * error, or not a single read-only SELECT" — so they are folded into the same remap.
+ * `query_out_of_memory` and `export_out_of_memory` are `DatabaseError` capacity
+ * failures, not invalid SQL, and are excluded so `query_out_of_memory` surfaces with
+ * its own declared reason and recovery hint.
  */
-const DUCKDB_INVALID_SQL_REASONS = new Set<string>(Object.values(DUCKDB_ERROR_REASONS));
+const DUCKDB_INVALID_SQL_REASONS = new Set<string>([
+  DUCKDB_ERROR_REASONS.sqlParseError,
+  DUCKDB_ERROR_REASONS.sqlReadOnly,
+  DUCKDB_ERROR_REASONS.sqlExecutionError,
+  DUCKDB_ERROR_REASONS.viewUnreadable,
+]);
 
 /**
  * Run a read-only SELECT against the tenant's shared canvas. System catalogs are

@@ -41,7 +41,7 @@ export const dataframeDropTool = tool('faostat_dataframe_drop', {
     {
       reason: 'canvas_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'An explicit canvas_id does not resolve to a live canvas — unknown, expired, or owned by another tenant.',
+      when: 'An explicit canvas_id does not resolve to a live canvas — unknown, expired, evicted, or owned by another tenant.',
       recovery:
         'This canvas no longer exists, so there is nothing left to drop. Use faostat_dataframe_describe without canvas_id to list tables still staged in this session.',
     },
