@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.8.0](changelog/0.8.x/0.8.0.md) — 2026-12-30 · ⚠️ Breaking
+
+Expanded resolver common names, QV and TCL item aggregates, input aliases and plural dimensions, and mirror CLI missing-manifest exits on mcp-ts-core 0.13.29. Breaking: faostat_dataframe_query rejects json_serialize_plan() and catalog-qualified or non-static histogram() string sources.
+
 ## [0.7.3](changelog/0.7.x/0.7.3.md) — 2026-12-14
 
 FAOSTAT code searches recognize common country and commodity names. Data tools report the FAO release checkpoint stored in the mirror.
