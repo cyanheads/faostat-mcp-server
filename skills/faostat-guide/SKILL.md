@@ -4,7 +4,7 @@ description: Analyze food and agriculture statistics with faostat_* tools. Use f
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.4"
+  version: "1.5"
 ---
 
 ## Scope
@@ -27,7 +27,7 @@ Use the canvas and table identifiers returned by faostat_query_observations or f
 - Keep source_code and source in the identity of observations when present. GLE can report multiple source estimates for the same area, item, element, and year; select a source or compare them separately rather than adding them together.
 - For a same-year country ranking, restrict the analysis to that year. The commodity profile otherwise takes each country's own latest available year; report those years rather than describing the ranking as a common-year comparison. years_behind says how far a row trails its ranking's latest year, and setting year_start to that latest year keeps only current rows.
 - Choose either a published regional aggregate or its constituent countries for a total. Explicit area selections bypass automatic aggregate exclusion, so inspect the resolved country/aggregate classification even when the default exclusion is on.
-- Check item kind separately. In Food Balances (FBS), adding Wheat and products (2511) to Cereals - Excluding Beer (2905, aggregate) counts wheat twice. Choose the group or its members. The same risk applies to livestock (GLE) and land use (RL). Observation queries include item groups, and a null kind leaves overlap unknown.
+- Check item kind separately. Any domain's item groups can overlap their members — for example, in Food Balances (FBS), adding Wheat and products (2511) to Cereals - Excluding Beer (2905, aggregate) counts wheat twice. Choose the group or its members. Observation queries include item groups, and a null kind leaves overlap unknown.
 - Before calculating a complete-set statistic, read notices, totalCount, and nextOffset. A page holds at most limit rows: while nextOffset is present, rows remain past it, whether or not a table was staged. totalCountIsFloor: true marks totalCount (50,000) as a floor, not the match size. A truncated staged table holds only the first 50,000 rows of the match; SQL over it cannot recover the rest. Page on from offset 50000, or narrow or partition retrieval until every required slice is complete. Offset paging stops at offset 100000: a page whose next page would start past it omits nextOffset while its notice says rows remain, so partition the retrieval and page each part from offset 0.
 - Treat unavailable trade in a profile without trade as unavailable, not zero. Read trend observation counts alongside values: changing reporting coverage can change the total independently of the quantity measured.
 
@@ -49,4 +49,4 @@ Use disjoint year or code selections when partitioning an incomplete retrieval, 
 
 Send ordinary words to faostat_resolve_codes. Its full-text search applies prefix matching to each distinct word; quotes, parentheses, asterisks, and control characters only separate words, so it accepts no raw FTS operators or quoted-phrase syntax. A blank or * query lists the dimension; any other query made only of quotes, parentheses, asterisks, and whitespace fails invalid_query. The profile's item_query follows the same rule, except that a blank or * item_query names no commodity and fails missing_item without item_code; a label comparison there reads ";" and "," alike ("Peas, dry" selects "Peas; dry"). Use name_contains on faostat_resolve_codes for substring searches.
 
-Inspect the resolver’s notice before choosing a code. A common name can add a candidate after the prefix matches. For example, UK can return Ukraine before United Kingdom, and canola can return oil (271) before seed (270) in QCL and TCL. Check the labels and pass the intended code explicitly. The profile’s item_query does not expand aliases.
+Inspect the resolver’s notice before choosing a code. Common names can add candidates after the prefix matches — whole area aliases (such as US, UK, Cape Verde, East Timor, Macau) and per-token item synonyms in QCL and TCL (soybean/soybeans, peanut/peanuts, rapeseed/canola, including multi-word queries such as "soybean cake" or "peanuts oil"). For example, US returns USSR (228) before United States of America (231), UK returns Ukraine before United Kingdom, and canola returns oil (271) before seed (270) in QCL and TCL. Check the labels and pass the intended code explicitly. The profile’s item_query does not expand aliases.

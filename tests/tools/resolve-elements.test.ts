@@ -60,7 +60,7 @@ beforeEach(async () => {
     'fetch',
     vi.fn(async () => chunkedResponse(zip)),
   );
-  mirror = initFaostatMirror({ dir, domains: ['QCL', 'GLE', 'TCL'] });
+  mirror = initFaostatMirror({ dir, domains: ['QCL', 'GLE', 'TCL', 'QV'] });
   await mirror.runDomainSync('QCL', 'init', {
     signal: new AbortController().signal,
     dataset: fixtureDataset(),
@@ -499,6 +499,157 @@ it('classifies only verified per-domain positives and keeps ordinary/unknown ite
     [1717, null],
     [1723, 'aggregate'],
   ]);
+});
+
+it('classifies all verified QV (13) and TCL (50) aggregate groups across selectors, pages, and both surfaces (#84)', async () => {
+  const qvAggregates = [
+    1717, 1720, 1723, 1735, 1738, 1739, 1770, 1780, 2041, 2044, 2051, 2054, 2057,
+  ];
+  const qvIndigenousMeats = [
+    944, 972, 1012, 1032, 1055, 1070, 1077, 1084, 1087, 1094, 1120, 1122, 1124, 1137, 1144, 1154,
+    1161,
+  ];
+  const qvNegatives = [15, 27, ...qvIndigenousMeats];
+
+  const tclAggregates = [
+    10, 30, 1719, 1723, 1734, 1745, 1756, 1773, 1782, 1788, 1802, 1806, 1807, 1808, 1809, 1811,
+    1816, 1844, 1845, 1846, 1847, 1848, 1849, 1881, 1882, 1885, 1886, 1887, 1888, 1889, 1890, 1892,
+    1895, 1896, 1898, 1899, 1900, 1901, 1902, 1907, 1908, 1941, 1944, 1954, 1975, 1982, 2071, 2073,
+    2074, 2076,
+  ];
+  const tclFPrefixedLeaves = [
+    20, 22, 235, 262, 472, 473, 475, 623, 665, 666, 769, 875, 994, 1009, 1042, 1061, 1172, 1217,
+    1232, 1243, 1275, 1293,
+  ];
+  const tclNegatives = [15, 465, 654, 1717, ...tclFPrefixedLeaves];
+
+  for (const { domain, positives, negatives } of [
+    { domain: 'QV', positives: qvAggregates, negatives: qvNegatives },
+    { domain: 'TCL', positives: tclAggregates, negatives: tclNegatives },
+  ]) {
+    const codes = [...positives, ...negatives].sort((a, b) => a - b);
+    const positiveSet = new Set(positives);
+    const zip = buildExplicitDomainZip(
+      codes.map((itemCode) => ({
+        area: 'Afghanistan',
+        areaCode: 2,
+        item: `FixtureItem ${itemCode}`,
+        itemCode,
+        element: 'Value',
+        elementCode: 5510,
+        unit: '1000 USD',
+        year: 2020,
+        value: itemCode,
+      })),
+      domain,
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => chunkedResponse(zip)),
+    );
+    await mirror.runDomainSync(domain, 'init', {
+      signal: new AbortController().signal,
+      dataset: fixtureDataset(domain),
+    });
+
+    const base = { domain: domain.toLowerCase(), dimension: 'item' as const };
+    // Paged listings and query/name_contains selectors across multiple pages on both surfaces.
+    for (const selector of [{ query: 'FixtureItem' }, { name_contains: 'FixtureItem' }, {}]) {
+      const seen = new Map<number, string | null>();
+      for (let offset = 0; offset < codes.length; offset += 20) {
+        const wire = await runToolContract(resolveCodesTool, {
+          ...base,
+          ...selector,
+          limit: 20,
+          offset,
+        });
+        expect(wire.isError).toBeFalsy();
+        const sc = wire.structuredContent as {
+          totalMatches: number;
+          truncated: boolean;
+          nextOffset?: number;
+          matches: { code: number; kind: string | null }[];
+        };
+        const expectedSlice = codes.slice(offset, offset + 20);
+        expect(sc.totalMatches).toBe(codes.length);
+        expect(sc.truncated).toBe(offset + 20 < codes.length);
+        expect(sc.matches).toHaveLength(expectedSlice.length);
+        const rendered = wire.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+        for (const match of sc.matches) {
+          seen.set(match.code, match.kind);
+          const expectedKind = positiveSet.has(match.code) ? 'aggregate' : null;
+          expect(match.kind).toBe(expectedKind);
+          const marker = expectedKind ? ' [aggregate]' : '';
+          expect(rendered).toContain(`**${match.code}** — FixtureItem ${match.code}${marker}`);
+          if (!expectedKind) {
+            expect(rendered).not.toContain(
+              `**${match.code}** — FixtureItem ${match.code} [aggregate]`,
+            );
+          }
+        }
+      }
+      expect(seen.size).toBe(codes.length);
+    }
+
+    // Exact code lookups for every positive and negative on both surfaces.
+    for (const code of codes) {
+      const expectedKind = positiveSet.has(code) ? 'aggregate' : null;
+      const wire = await runToolContract(resolveCodesTool, { ...base, code });
+      expect(wire.isError).toBeFalsy();
+      expect(wire.structuredContent).toMatchObject({
+        totalMatches: 1,
+        matches: [{ code, kind: expectedKind }],
+      });
+      const rendered = wire.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      expect(rendered.includes('[aggregate]')).toBe(expectedKind === 'aggregate');
+    }
+
+    // Boundaries: empty result and offset past the end on both surfaces.
+    const miss = await runToolContract(resolveCodesTool, { ...base, code: 99999 });
+    expect(miss.isError).toBeFalsy();
+    expect(miss.structuredContent).toMatchObject({ matches: [], totalMatches: 0 });
+    expect(JSON.stringify(miss.content)).toContain('99999');
+
+    const past = await runToolContract(resolveCodesTool, { ...base, offset: codes.length });
+    expect(past.isError).toBeFalsy();
+    expect(past.structuredContent).toMatchObject({
+      matches: [],
+      totalMatches: codes.length,
+      truncated: false,
+    });
+    expect(JSON.stringify(past.content)).toContain(`Offset ${codes.length}`);
+
+    // Observation queries stay unchanged: aggregate item codes are never filtered out.
+    const sampleAgg = positives[positives.length - 1]!;
+    const obs = await runToolContract(queryObservationsTool, {
+      domain,
+      item_codes: [sampleAgg],
+    });
+    expect(obs.isError).toBeFalsy();
+    expect(obs.structuredContent).toMatchObject({
+      observations: [{ item_code: sampleAgg, value: sampleAgg }],
+    });
+  }
+
+  // Domain isolation: QV/TCL aggregates do not bleed into QCL, and 1717 stays null in TCL.
+  const qclHandle = await mirror.getMirror('QCL')!.raw();
+  for (const code of [1739, 1882, 2051]) {
+    qclHandle
+      .prepare('INSERT INTO obs_QCL(id,item_code,element_code) VALUES (?,?,5510)')
+      .run(`iso-${code}`, code);
+  }
+  for (const code of [1739, 1882, 2051]) {
+    const wire = await runToolContract(resolveCodesTool, {
+      domain: 'QCL',
+      dimension: 'item',
+      code,
+    });
+    expect(wire.structuredContent).toMatchObject({ matches: [{ code, kind: null }] });
+    expect(JSON.stringify(wire.content)).not.toContain('[aggregate]');
+  }
+  expect(
+    (await mirror.resolve('TCL', 'item', { code: 1717, limit: 1 })).matches[0]?.kind,
+  ).toBeNull();
 });
 
 it('deduplicates non-null units within precisely the selected item union', async () => {

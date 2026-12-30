@@ -92,7 +92,28 @@ const CUBE_COLUMNS: Record<string, string> = { ...RECORD_COLUMNS, [FILE_STAMP_CO
 const AGGREGATE_ITEMS: ReadonlyMap<string, ReadonlySet<number>> = new Map([
   // https://github.com/SWS-Methodology/faoswsProduction/blob/master/modules/Value%20of%20Agricultural%20Production/main.R
   ['QCL', new Set([1717, 1720, 1723, 1730, 1735, 1738, 1780])],
-  ['TCL', new Set([1723])],
+  /**
+   * FAO Value of Agricultural Production sector totals and commodity groups
+   * (methodology codes 1730 and 1753 do not occur in live QV).
+   * https://github.com/SWS-Methodology/faoswsProduction/blob/master/modules/Value%20of%20Agricultural%20Production/main.R#L366-L392
+   * https://files-faostat.fao.org/production/QV/QV_e.pdf
+   */
+  ['QV', new Set([1717, 1720, 1723, 1735, 1738, 1739, 1770, 1780, 2041, 2044, 2051, 2054, 2057])],
+  /**
+   * FAO trade aggregates and equivalent roll-ups; excludes the 22 F-prefixed FCL leaf
+   * commodities in FCL-core.csv that sum into 1882.
+   * https://github.com/SWS-Methodology/faoswsTrade/blob/master/modules/total_trade_CPC/main.R#L685-L745
+   * https://www.fao.org/4/cc9206en/cc9206en.pdf
+   */
+  [
+    'TCL',
+    new Set([
+      10, 30, 1719, 1723, 1734, 1745, 1756, 1773, 1782, 1788, 1802, 1806, 1807, 1808, 1809, 1811,
+      1816, 1844, 1845, 1846, 1847, 1848, 1849, 1881, 1882, 1885, 1886, 1887, 1888, 1889, 1890,
+      1892, 1895, 1896, 1898, 1899, 1900, 1901, 1902, 1907, 1908, 1941, 1944, 1954, 1975, 1982,
+      2071, 2073, 2074, 2076,
+    ]),
+  ],
   /**
    * FAO livestock aggregates, figure 17 (All GHG Animals is All Animals in GLE).
    * https://www.fao.org/climatechange/41521-05e3c91baed6f1a1f6799294ff2b02876.pdf#page=43
