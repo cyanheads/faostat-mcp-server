@@ -16,25 +16,31 @@
  * @module scripts/faostat-mirror-init
  */
 
-import { getServerConfig, selectedDomainCodes } from '@/config/server-config.js';
+import { getServerConfig, type ServerConfig, selectedDomainCodes } from '@/config/server-config.js';
 import { FaostatMirror } from '@/services/faostat-mirror/faostat-mirror.js';
 import { fetchManifest, findDataset } from '@/services/faostat-mirror/manifest.js';
 import { makeScriptContext, printFailure } from './_mirror-context.js';
 
-async function main(): Promise<void> {
-  const cfg = getServerConfig();
+/** Runs the one-shot mirror bootstrap and returns its shell exit status. */
+export async function runInit(
+  cfg: ServerConfig,
+  ctx: ReturnType<typeof makeScriptContext>,
+): Promise<number> {
   const domains = selectedDomainCodes(cfg);
-  const ctx = makeScriptContext('mirror:init');
   const mirror = new FaostatMirror({ dir: cfg.mirrorPath, domains, log: ctx.log });
 
   ctx.log.notice('Starting FAOSTAT mirror init', { dir: cfg.mirrorPath, domains });
   const start = Date.now();
+  const missing: string[] = [];
+  let initialized = 0;
 
   try {
     const datasets = await fetchManifest(cfg.bulkBaseUrl, ctx.signal);
     for (const code of domains) {
+      ctx.signal.throwIfAborted();
       const dataset = findDataset(datasets, code);
       if (!dataset) {
+        missing.push(code);
         ctx.log.warning(`Domain ${code} not found in manifest — skipping`);
         continue;
       }
@@ -53,17 +59,28 @@ async function main(): Promise<void> {
           );
         },
       });
+      initialized++;
       const elapsedMin = ((Date.now() - domainStart) / 60_000).toFixed(1);
       console.log(`  [${code}] done — ${result.total} rows in ${elapsedMin}m`);
     }
+    ctx.signal.throwIfAborted();
     const totalMin = ((Date.now() - start) / 60_000).toFixed(1);
-    console.log(`\nInit complete in ${totalMin}m across ${domains.length} domain(s).`);
     await mirror.close();
+    if (missing.length) {
+      console.error(
+        `\nInitialized ${initialized} domain(s) in ${totalMin}m. Not found in manifest: ${missing.join(', ')}.`,
+      );
+      return 1;
+    }
+    console.log(`\nInit complete in ${totalMin}m across ${initialized} domain(s).`);
+    return 0;
   } catch (err) {
-    printFailure('Init', err);
+    printFailure('Init', ctx.signal.aborted ? ctx.signal.reason : err);
     await mirror.close().catch(() => {});
-    process.exit(1);
+    return 1;
   }
 }
 
-void main();
+if (import.meta.main) {
+  process.exitCode = await runInit(getServerConfig(), makeScriptContext('mirror:init'));
+}

@@ -35,7 +35,7 @@ afterEach(() => {
   rmSync(mirrorPath, { recursive: true, force: true });
 });
 
-function run(signal: AbortSignal = new AbortController().signal) {
+function run(signal: AbortSignal = new AbortController().signal, domains = 'QCL,TCL,FS') {
   const log = {
     debug: vi.fn(),
     info: vi.fn(),
@@ -46,7 +46,7 @@ function run(signal: AbortSignal = new AbortController().signal) {
   const status = runRefresh(
     {
       bulkBaseUrl: 'https://example.test',
-      domains: 'QCL,TCL,FS',
+      domains,
       mirrorPath,
       dataframeDropEnabled: false,
       clampLimits: true,
@@ -55,6 +55,19 @@ function run(signal: AbortSignal = new AbortController().signal) {
   );
   return { status, log };
 }
+
+it('prints the completion summary, fetches the manifest once, and exits 0 when all domains succeed', async () => {
+  const sync = vi.spyOn(FaostatMirror.prototype, 'runDomainSync').mockResolvedValue(emptySync);
+
+  expect(await run().status).toBe(0);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith('https://example.test/datasets_E.json', expect.anything());
+  expect(sync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'TCL', 'FS']);
+  expect(console.log).toHaveBeenCalledWith(
+    expect.stringMatching(/^\nRefresh complete in \d+\.\dm across 3 domain\(s\)\.$/),
+  );
+  expect(console.error).not.toHaveBeenCalled();
+});
 
 it('stops before syncing any domain when the manifest is unavailable', async () => {
   vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }));
@@ -168,6 +181,73 @@ it('cancels during backoff without retrying or skipping the contended domain', a
   expect(await status).toBe(1);
   expect(sync.mock.calls.map(([code]) => code)).toEqual(['QCL']);
   expect(console.error).toHaveBeenCalledWith('\nRefresh failed:', 'operator interrupted refresh');
+});
+
+it('continues refreshing valid domains, reports missing manifest domains distinctly, and exits 1 (#85)', async () => {
+  const sync = vi.spyOn(FaostatMirror.prototype, 'runDomainSync').mockResolvedValue(emptySync);
+  const { status, log } = run(new AbortController().signal, 'QCL,XYZ,FS');
+
+  expect(await status).toBe(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(sync.mock.calls.map(([code]) => code)).toEqual(['QCL', 'FS']);
+  expect(log.warning).toHaveBeenCalledWith('Domain XYZ not found in manifest — skipping');
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringMatching(/^\nRefreshed 2 domain\(s\) in \d+\.\dm\. Not found in manifest: XYZ\.$/),
+  );
+  expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('Refresh complete'));
+});
+
+it('reports 0 refreshed domains and exits 1 when all selected domains are absent from the manifest (#85)', async () => {
+  const sync = vi.spyOn(FaostatMirror.prototype, 'runDomainSync').mockResolvedValue(emptySync);
+  const { status, log } = run(new AbortController().signal, 'XYZ,ABC');
+
+  expect(await status).toBe(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(sync).not.toHaveBeenCalled();
+  expect(log.warning).toHaveBeenCalledWith('Domain XYZ not found in manifest — skipping');
+  expect(log.warning).toHaveBeenCalledWith('Domain ABC not found in manifest — skipping');
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringMatching(
+      /^\nRefreshed 0 domain\(s\) in \d+\.\dm\. Not found in manifest: XYZ, ABC\.$/,
+    ),
+  );
+  expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('Refresh complete'));
+});
+
+it('reports failed, contended, and missing manifest domains distinctly in one summary (#85)', async () => {
+  vi.useFakeTimers();
+  const sync = vi
+    .spyOn(FaostatMirror.prototype, 'runDomainSync')
+    .mockImplementation(async (code) => {
+      if (code === 'QCL') throw new Error('Cannot download QCL');
+      if (code === 'TCL') throw locked();
+      return emptySync;
+    });
+  const { status, log } = run(new AbortController().signal, 'QCL,TCL,FS,XYZ');
+
+  await vi.runAllTimersAsync();
+  expect(await status).toBe(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(sync.mock.calls.some(([code]) => code === 'FS')).toBe(true);
+  expect(sync.mock.calls.some(([code]) => code === 'XYZ')).toBe(false);
+  expect(log.warning).toHaveBeenCalledWith('Domain XYZ not found in manifest — skipping');
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringMatching(
+      /^\nRefreshed 1 domain\(s\) in \d+\.\dm\. Failed: QCL\. Skipped due to sync contention: TCL\. Not found in manifest: XYZ\.$/,
+    ),
+  );
+});
+
+it('stops on SIGINT after a missing manifest domain without printing the partial summary (#85)', async () => {
+  const shutdown = new AbortController();
+  vi.spyOn(FaostatMirror.prototype, 'runDomainSync').mockImplementationOnce(async () => {
+    shutdown.abort(new Error('Aborted by SIGINT'));
+    throw new Error('closed socket');
+  });
+
+  expect(await run(shutdown.signal, 'XYZ,QCL').status).toBe(1);
+  expect(console.error).toHaveBeenCalledWith('\nRefresh failed:', 'Aborted by SIGINT');
+  expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('Not found in manifest:'));
 });
 
 it.each(['SQLITE_BUSY', 'SQLITE_BUSY_RECOVERY', 'SQLITE_READONLY'])(

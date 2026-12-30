@@ -80,13 +80,16 @@ export async function runRefresh(
   const start = Date.now();
   const skipped: string[] = [];
   const failed: string[] = [];
+  const missing: string[] = [];
   let refreshed = 0;
 
   try {
     const datasets = await fetchManifest(cfg.bulkBaseUrl, ctx.signal);
     for (const code of domains) {
+      ctx.signal.throwIfAborted();
       const dataset = findDataset(datasets, code);
       if (!dataset) {
+        missing.push(code);
         ctx.log.warning(`Domain ${code} not found in manifest — skipping`);
         continue;
       }
@@ -112,12 +115,15 @@ export async function runRefresh(
     ctx.signal.throwIfAborted();
     const totalMin = ((Date.now() - start) / 60_000).toFixed(1);
     await mirror.close();
-    if (failed.length || skipped.length) {
+    if (failed.length || skipped.length || missing.length) {
       const failures = failed.length ? ` Failed: ${failed.join(', ')}.` : '';
       const contention = skipped.length
         ? ` Skipped due to sync contention: ${skipped.join(', ')}.`
         : '';
-      console.error(`\nRefreshed ${refreshed} domain(s) in ${totalMin}m.${failures}${contention}`);
+      const absent = missing.length ? ` Not found in manifest: ${missing.join(', ')}.` : '';
+      console.error(
+        `\nRefreshed ${refreshed} domain(s) in ${totalMin}m.${failures}${contention}${absent}`,
+      );
       return 1;
     }
     console.log(`\nRefresh complete in ${totalMin}m across ${refreshed} domain(s).`);
